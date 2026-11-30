@@ -1,15 +1,17 @@
 #pragma once
-#include "ui.h"
+#include "cli.h"
 #include <QDateTime>
-#include <QJsonArray>
 #include <QJsonObject>
-#include <QListWidget>
 #include <QMainWindow>
+#include <QTimer>
 
 class KMessageWidget;
-class QProgressBar;
-class Welcome;
-class Preview;
+class QAction;
+class QCheckBox;
+class QLabel;
+class QPushButton;
+class QToolButton;
+class QTreeWidget;
 
 class Window : public QMainWindow
 {
@@ -18,28 +20,28 @@ public:
     Window();
 
 private:
-    enum Page { Overview, Shortcuts, Snapshots, Settings, PreviewPage };
     void reload();
-    void rebuild();
-    void message(const QString &text, bool error);
-    void openPreview(const QString &title, const QString &sub, const QStringList &previewArgs, const QStringList &applyArgs, bool autoApply);
+    void fillTree();
+    void saveSelection();
+    void message(const QString &text, bool error, const QString &undoId = {});
+    void restore(const QString &file);
+    void sync();
+    void review(const QStringList &args, const QString &title, const QString &action);
     void applied(const QJsonObject &report);
-    void debugPage(const QString &name);
+    void undoDialog();
     void uninstall();
-    QWidget *buildOverview();
-    QWidget *buildShortcuts();
-    QWidget *buildSnapshots();
-    QWidget *buildSettings();
-    QDateTime lastSynced() const;
+    QString lastBackup() const;
 
     Cli *m_cli;
-    FadeStack *m_root, *m_pages;
-    Welcome *m_welcome;
-    Preview *m_preview;
-    QListWidget *m_nav;
     KMessageWidget *m_bar;
-    QProgressBar *m_busy;
+    QAction *m_undo;
+    QString m_undoId;
+    QTreeWidget *m_tree;
+    QLabel *m_line, *m_folder;
+    QCheckBox *m_syncBox;
+    QPushButton *m_backup, *m_restore, *m_sync, *m_git;
+    QToolButton *m_menu;
+    QTimer m_saveTimer;
     QJsonObject m_info, m_status, m_cats;
-    QJsonArray m_snaps, m_issues, m_incoming;
-    QString m_debug;
+    bool m_loading = false;
 };

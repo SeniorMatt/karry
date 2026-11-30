@@ -120,6 +120,10 @@ pub struct Config {
     pub kind: String, // "folder" | "git"
     pub path: PathBuf,
     pub url: Option<String>,
+    #[serde(default)]
+    pub sync: bool, // share with other computers (always on for git)
+    #[serde(default)]
+    pub exclude: Vec<String>, // category ids and store paths left out of backup, restore and sync
 }
 pub fn config_path(ctx: &Ctx) -> PathBuf {
     ctx.roots.config.join("karry/karry.toml")
@@ -133,7 +137,8 @@ pub fn load_config(ctx: &Ctx) -> Result<Option<Config>> {
 }
 pub fn init_folder(ctx: &Ctx, dir: &Path) -> Result<Config> {
     Store::create(dir)?;
-    save(ctx, Config { kind: "folder".into(), path: dir.into(), url: None })
+    let old = load_config(ctx)?;
+    save(ctx, Config { kind: "folder".into(), path: dir.into(), url: None, sync: old.as_ref().is_some_and(|c| c.sync && c.kind == "folder"), exclude: old.map(|c| c.exclude).unwrap_or_default() })
 }
 pub fn init_git(ctx: &Ctx, url: &str) -> Result<Config> {
     let dir = ctx.roots.karry_state().join("repo");
@@ -151,9 +156,9 @@ pub fn init_git(ctx: &Ctx, url: &str) -> Result<Config> {
         }
     }
     Store::create(&dir)?;
-    save(ctx, Config { kind: "git".into(), path: dir, url: Some(url.into()) })
+    save(ctx, Config { kind: "git".into(), path: dir, url: Some(url.into()), sync: true, exclude: load_config(ctx)?.map(|c| c.exclude).unwrap_or_default() })
 }
-fn save(ctx: &Ctx, c: Config) -> Result<Config> {
+pub fn save(ctx: &Ctx, c: Config) -> Result<Config> {
     atomic_write(&config_path(ctx), toml::to_string(&c).unwrap().as_bytes(), None)?;
     Ok(c)
 }
@@ -203,9 +208,10 @@ pub fn sync(ctx: &Ctx, store: &Store, backend: &dyn Backend, opts: &SyncOptions)
     }
     rep.warnings = v.warnings.into_iter().filter(|w| !w.contains("different machine")).collect(); // other machines' dirs are normal in a shared store
     let me = MachineInfo::detect(ctx);
-    let inv = scan::scan(ctx)?;
+    let inv = scan::selected(ctx)?;
     let remote_m = store.manifest(&Part::Shared)?;
     let remote_items: BTreeMap<String, Item> = remote_m.iter().flat_map(|m| m.items.clone()).map(|i| (i.store_path.clone(), i)).collect();
+    let exclude = scan::exclusions(ctx);
     let bdir = base_dir(ctx);
     let index_p = bdir.join("index.json");
     let mut index: BTreeMap<String, String> = std::fs::read_to_string(&index_p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
@@ -219,6 +225,9 @@ pub fn sync(ctx: &Ctx, store: &Store, backend: &dyn Backend, opts: &SyncOptions)
     for sp in paths {
         let entry = ctx.catalog.find(sp);
         let (Some(entry), l, r) = (entry, local.get(sp), remote_items.get(sp)) else { continue };
+        if scan::is_excluded(&exclude, &entry.category, sp) {
+            continue;
+        }
         let lb = l.map(|i| i.bytes()).transpose()?;
         let rb = r.map(|_| store.read(&Part::Shared, sp)).transpose()?;
         let mk_desired = |data: Vec<u8>| Desired { store_path: sp.clone(), category: entry.category.clone(), scope: Scope::Shared, kind: if entry.kind == Kind::Dir { Kind::File } else { entry.kind }, apply: entry.apply, reload: entry.reload.clone(), content: Content::Bytes(data) };

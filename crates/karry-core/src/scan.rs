@@ -112,6 +112,21 @@ pub fn scan(ctx: &Ctx) -> Result<Inventory> {
     Ok(inv)
 }
 
+/// Category ids and store paths the user switched off (karry.toml `exclude`).
+pub fn exclusions(ctx: &Ctx) -> Vec<String> {
+    crate::sync::load_config(ctx).ok().flatten().map(|c| c.exclude).unwrap_or_default()
+}
+pub fn is_excluded(exclude: &[String], category: &str, sp: &str) -> bool {
+    exclude.iter().any(|x| x == category || sp == x || sp.strip_prefix(x.as_str()).is_some_and(|r| r.starts_with('/')))
+}
+/// scan() without what the user switched off.
+pub fn selected(ctx: &Ctx) -> Result<Inventory> {
+    let mut inv = scan(ctx)?;
+    let ex = exclusions(ctx);
+    inv.items.retain(|i| !is_excluded(&ex, &i.category, &i.store_path));
+    Ok(inv)
+}
+
 fn scan_path(ctx: &Ctx, e: &Entry, abs: &Path, inv: &mut Inventory) {
     let Ok(meta) = std::fs::symlink_metadata(abs) else { return };
     let skip = |inv: &mut Inventory, p: &Path, r: &str| inv.skipped.push(Skipped { path: p.display().to_string(), reason: r.into() });
@@ -217,6 +232,13 @@ pub struct CategoryStatus {
     pub issues: usize,
     pub machine_only: bool,
     pub skipped: usize,
+    pub files: Vec<FileGroup>,
+}
+/// One checkable row under a category: a file, or a folder of a directory entry (a theme, a widget).
+#[derive(Serialize, Clone, Debug)]
+pub struct FileGroup {
+    pub path: String, // store path, what `exclude` holds
+    pub label: String, // ~/.config/kwinrc
 }
 #[derive(Serialize, Clone, Debug)]
 pub struct Status {
@@ -225,6 +247,7 @@ pub struct Status {
     pub backup_found: bool,
     pub categories: Vec<CategoryStatus>,
     pub last_snapshot: Option<crate::store::Snapshot>,
+    pub exclude: Vec<String>,
 }
 
 pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
@@ -249,6 +272,14 @@ pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
             *issues.entry("autostart").or_default() += 1;
         }
     }
+    let group = |i: &Item| -> String {
+        let base = ctx.catalog.find(&i.store_path).filter(|e| e.kind == Kind::Dir).and_then(|e| e.paths.iter().filter_map(|p| ctx.roots.to_store(&ctx.roots.resolve(p))).find(|b| i.store_path.starts_with(&format!("{b}/"))));
+        match base {
+            Some(b) => format!("{b}/{}", i.store_path[b.len() + 1..].split('/').next().unwrap_or_default()),
+            None => i.store_path.clone(),
+        }
+    };
+    let label = |sp: &str| ctx.roots.abs(sp).map(|p| match p.strip_prefix(&ctx.roots.home) { Ok(r) => format!("~/{}", r.display()), Err(_) => p.display().to_string() }).unwrap_or_else(|_| sp.into());
     let categories = ctx.catalog.categories.iter().map(|c| {
         let its: Vec<_> = inv.items.iter().filter(|i| i.category == c.id).collect();
         CategoryStatus {
@@ -259,8 +290,9 @@ pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
             changed: its.iter().filter(|i| known.get(&(i.store_path.clone(), i.scope as u8)) != Some(&i.sha256)).count(),
             issues: issues.get(c.id.as_str()).copied().unwrap_or(0),
             machine_only: !its.is_empty() && its.iter().all(|i| i.scope == Scope::Machine),
+            files: its.iter().map(|i| group(i)).collect::<BTreeSet<_>>().into_iter().map(|p| FileGroup { label: label(&p), path: p }).collect(),
             skipped: inv.skipped.iter().filter(|s| ctx.catalog.entries.iter().any(|e| e.category == c.id && e.scope == Scope::Secret && e.paths.contains(&s.path))).count(),
         }
     }).collect();
-    Ok(Status { machine, plasma_running: ctx.plasma_running(), backup_found: found, categories, last_snapshot: crate::store::snapshots(ctx).into_iter().next() })
+    Ok(Status { machine, plasma_running: ctx.plasma_running(), backup_found: found, categories, last_snapshot: crate::store::snapshots(ctx).into_iter().next(), exclude: exclusions(ctx) })
 }

@@ -13,8 +13,6 @@ int main(int argc, char **argv)
     app.setDesktopFileName("org.kde.karry");
     app.setWindowIcon(QIcon::fromTheme("org.kde.karry"));
     Window w;
-    const QStringList size = qEnvironmentVariable("KARRY_SIZE", "1000x720").split('x');
-    w.resize(size[0].toInt(), size[1].toInt());
     w.show();
     return app.exec();
 }

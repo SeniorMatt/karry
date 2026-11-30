@@ -92,7 +92,7 @@ pub struct BackupReport {
 /// Replace this machine's backup in `store` (shared/ and machines/<id>/) with the current state.
 /// Refuses to replace another machine's shared data (use sync instead) unless `force`.
 pub fn backup(ctx: &Ctx, store: &Store, only: Option<&[String]>, force: bool) -> Result<BackupReport> {
-    let inv = scan::scan(ctx)?;
+    let inv = scan::selected(ctx)?;
     let me = MachineInfo::detect(ctx);
     if let Some(m) = store.manifest(&Part::Shared)?.filter(|m| m.machine.id != me.id && !force) {
         return err(format!("this setup belongs to {}; back up would overwrite it. Use sync to join it", m.machine.hostname));
@@ -264,13 +264,17 @@ pub fn load(ctx: &Ctx, store: &Store, only: Option<&[String]>) -> Result<Incomin
     }
     let me = MachineInfo::detect(ctx);
     let mut inc = Incoming { warnings: rep.warnings, ..Default::default() };
+    let exclude = scan::exclusions(ctx);
     for part in [Part::Shared, Part::Machine(me.id.clone())] {
         let Some(m) = store.manifest(&part)? else { continue };
         if part == Part::Shared {
             inc.plugins = m.plugins.clone();
             inc.source = Some(m.machine.clone());
         }
-        for it in m.items.iter().filter(|i| only.is_none_or(|o| o.contains(&ctx.catalog.find(&i.store_path).map(|e| e.category.clone()).unwrap_or_default()))) {
+        for it in m.items.iter().filter(|i| {
+            let cat = ctx.catalog.find(&i.store_path).map(|e| e.category.clone()).unwrap_or_default();
+            only.is_none_or(|o| o.contains(&cat)) && !scan::is_excluded(&exclude, &cat, &i.store_path)
+        }) {
             let e = ctx.catalog.find(&it.store_path).unwrap();
             inc.files.push(Desired {
                 store_path: it.store_path.clone(),

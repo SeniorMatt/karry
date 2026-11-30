@@ -8,6 +8,7 @@ const USAGE: &str = "usage: karry-cli [--json] <command>
   status | doctor | snapshots | undo [id]
   backup <dir> [--force] | export <file.karry> | restore <dir|file.karry> [--dry-run] [--only cat,..]
   sync [--dry-run] | init --folder <dir> | --git <url>
+  config [--sync on|off] [--exclude <json list>]
   uninstall [--keep-snapshots] [--yes]";
 
 type R = Result<(), Box<dyn std::error::Error>>;
@@ -131,8 +132,19 @@ fn run() -> R {
         "info" => {
             let cfg = sync::load_config(&ctx)?;
             let source = cfg.as_ref().and_then(|c| Store::open(&c.path).ok()).and_then(|s| s.manifest(&store::Part::Shared).ok().flatten()).map(|m| m.machine).filter(|m| m.id != karry_core::plugins::MachineInfo::detect(&ctx).id);
-            let v = serde_json::json!({ "machine": karry_core::plugins::MachineInfo::detect(&ctx), "config": cfg, "local_only": cfg.as_ref().is_some_and(|c| c.kind == "folder" && c.path == ctx.roots.home.join("Karry")), "source": source });
+            let v = serde_json::json!({ "machine": karry_core::plugins::MachineInfo::detect(&ctx), "config": cfg, "source": source });
             show(json, &v, || format!("{}\n", v));
+        }
+        "config" => {
+            let mut c = config()?;
+            if let Some(v) = opt(&args, "--sync") {
+                c.sync = v == "on";
+            }
+            if let Some(v) = opt(&args, "--exclude") {
+                c.exclude = serde_json::from_str(&v)?;
+            }
+            let c = sync::save(&ctx, c)?;
+            show(json, &c, || format!("saved {}", sync::config_path(&ctx).display()));
         }
         "fix" => {
             let (i, f) = (args.get(1).ok_or(USAGE)?, args.get(2).ok_or(USAGE)?);

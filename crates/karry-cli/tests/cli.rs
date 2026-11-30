@@ -12,7 +12,13 @@ fn json_commands_local_export_restore_uninstall() {
     std::fs::create_dir_all(h.join(".config")).unwrap();
     std::fs::write(h.join(".config/kwinrc"), "[Windows]\nBorderSnapZone=10\n").unwrap();
     assert_eq!(run(h, &["init", "--local"]).1["path"], h.join("Karry").to_str().unwrap());
-    assert_eq!(run(h, &["info"]).1["local_only"], true);
+    assert_eq!(run(h, &["info"]).1["config"]["sync"], false);
+    let st = run(h, &["status"]).1;
+    let look = st["categories"].as_array().unwrap().iter().find(|c| c["id"] == "windows").unwrap().clone();
+    assert_eq!(look["files"][0]["label"], "~/.config/kwinrc");
+    assert_eq!(run(h, &["config", "--exclude", "[\"config/kwinrc\"]"]).1["exclude"][0], "config/kwinrc");
+    assert_eq!(run(h, &["backup"]).1["shared"], 0);
+    assert_eq!(run(h, &["config", "--exclude", "[]", "--sync", "on"]).1["sync"], true);
     assert!(run(h, &["backup"]).1["shared"].as_u64().unwrap() >= 1);
     let f = h.join("a.karry");
     assert_eq!(run(h, &["export", f.to_str().unwrap()]).0, 0);
