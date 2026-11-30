@@ -75,7 +75,6 @@ Window::Window()
     pick.gitUrl = [](QWidget *w) { return QInputDialog::getText(w, i18n("Git repository"), i18n("Repository address:")); };
 
     m_bar = new KMessageWidget;
-    m_bar->setWordWrap(true);
     m_bar->setCloseButtonVisible(true);
     m_bar->setFocusPolicy(Qt::NoFocus);
     m_bar->hide();
@@ -222,6 +221,7 @@ void Window::message(const QString &text, bool error, const QString &undoId)
     m_bar->removeAction(m_undo);
     if (!undoId.isEmpty())
         m_bar->addAction(m_undo);
+    m_bar->setWordWrap(error); // wrapping puts the buttons on a second row; keep short messages on one line
     m_bar->setMessageType(error ? KMessageWidget::Error : KMessageWidget::Positive);
     m_bar->setText(text);
     m_bar->animatedShow();

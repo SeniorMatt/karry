@@ -35,9 +35,15 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
       - run: cargo build --release -p karry-cli
       - run: cmake -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKARRY_SANITIZE=ON -DKARRY_CLI_BIN=$PWD/target/release/karry-cli && cmake --build build-san
-      - run: ctest --test-dir build-san --output-on-failure
+      - run: mkdir -p shots && ctest --test-dir build-san --output-on-failure
         env:
           QT_QPA_PLATFORM: offscreen
+          KARRY_SHOTS: ${{ github.workspace }}/shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: shots
   appimage:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
