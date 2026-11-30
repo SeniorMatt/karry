@@ -171,13 +171,20 @@ pub fn safe_join(base: &Path, rel: &str) -> Result<PathBuf> {
 }
 
 pub fn atomic_write(path: &Path, data: &[u8], mode: Option<u32>) -> Result<()> {
+    write_file(path, data, mode, true)
+}
+
+/// `durable = false` skips the fsync: for the many copies of a backup, which can simply be redone.
+pub fn write_file(path: &Path, data: &[u8], mode: Option<u32>, durable: bool) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| Error::Msg("no parent".into()))?;
     io(std::fs::create_dir_all(dir), dir)?;
     let tmp = dir.join(format!(".{}.karry-tmp", path.file_name().unwrap_or_default().to_string_lossy()));
     let mut f = io(std::fs::File::create(&tmp), &tmp)?;
     io(f.write_all(data), &tmp)?;
-    io(f.sync_all(), &tmp)?;
+    if durable {
+        io(f.sync_all(), &tmp)?;
+    }
     drop(f);
     #[cfg(unix)]
     {

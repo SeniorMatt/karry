@@ -63,7 +63,11 @@ impl Store {
         safe_join(&self.dir(p)?.join("files"), sp)
     }
     pub fn write(&self, p: &Part, sp: &str, data: &[u8]) -> Result<()> {
-        atomic_write(&self.file(p, sp)?, data, None)
+        let f = self.file(p, sp)?;
+        if std::fs::read(&f).is_ok_and(|old| old == data) {
+            return Ok(()); // unchanged
+        }
+        crate::write_file(&f, data, None, false)
     }
     pub fn read(&self, p: &Part, sp: &str) -> Result<Vec<u8>> {
         let f = self.file(p, sp)?;
@@ -98,18 +102,23 @@ pub fn backup(ctx: &Ctx, store: &Store, only: Option<&[String]>, force: bool) ->
         return err(format!("this setup belongs to {}; back up would overwrite it. Use sync to join it", m.machine.hostname));
     }
     let mid = Part::Machine(me.id.clone());
-    for p in [&Part::Shared, &mid] {
-        let d = store.dir(p)?.join("files");
-        if d.exists() {
-            io(std::fs::remove_dir_all(&d), &d)?;
-        }
-    }
     let (mut sh, mut ma) = (vec![], vec![]);
     for mut it in inv.items.into_iter().filter(|i| only.is_none_or(|o| o.contains(&i.category))) {
         let part = if it.scope == Scope::Shared { &Part::Shared } else { &mid };
         store.write(part, &it.store_path, &it.bytes()?)?;
         it.by = Some(me.hostname.clone());
         if it.scope == Scope::Shared { sh.push(it) } else { ma.push(it) }
+    }
+    // drop what is no longer backed up, keep (and don't rewrite) the rest
+    for p in [&Part::Shared, &mid] {
+        let d = store.dir(p)?.join("files");
+        let have: std::collections::HashSet<&str> = (if *p == Part::Shared { &sh } else { &ma }).iter().map(|i: &Item| i.store_path.as_str()).collect();
+        for e in WalkDir::new(&d).min_depth(1).into_iter().flatten().filter(|e| e.file_type().is_file()) {
+            let rel = e.path().strip_prefix(&d).unwrap().to_string_lossy().to_string();
+            if !have.contains(rel.as_str()) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
     let plugins = plugins::records(ctx);
     let (_, now) = now_stamp();

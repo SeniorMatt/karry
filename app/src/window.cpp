@@ -8,6 +8,7 @@
 #include <QClipboard>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFileInfo>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
@@ -42,6 +43,13 @@ Window::Window()
     m_bar = new KMessageWidget;
     m_bar->setWordWrap(true);
     m_bar->setCloseButtonVisible(true);
+    for (auto *l : m_bar->findChildren<QLabel *>()) {
+        l->setTextInteractionFlags(Qt::NoTextInteraction);
+        l->setFocusPolicy(Qt::NoFocus);
+    }
+    m_bar->setFocusPolicy(Qt::NoFocus);
+    m_barTimer.setSingleShot(true);
+    connect(&m_barTimer, &QTimer::timeout, m_bar, &KMessageWidget::animatedHide);
     m_bar->hide();
     m_undo = new QAction(QIcon::fromTheme("edit-undo"), i18n("Undo"), this);
 
@@ -74,7 +82,7 @@ Window::Window()
     backupMenu->addAction(QIcon::fromTheme("document-export"), i18n("Export to a .karry file…"), this, [this] {
         const QString f = QFileDialog::getSaveFileName(this, i18n("Export setup"), QDir::homePath() + "/kde-setup-" + QDate::currentDate().toString(Qt::ISODate) + ".karry", i18n("Karry files (*.karry)"));
         if (!f.isEmpty())
-            m_cli->run({"export", f}, this, [this, f](const QJsonValue &) { message(i18n("Saved %1.", f), false); });
+            m_cli->run({"export", f}, this, [this, f](const QJsonValue &) { message(i18n("Saved %1.", QFileInfo(f).dir() == QDir::home() ? QFileInfo(f).fileName() + i18n(" to your home folder") : tilde(f)), false); });
     });
     m_backup->setMenu(backupMenu);
     m_restore = new QPushButton(i18n("Restore…"));
@@ -124,6 +132,8 @@ Window::Window()
     connect(m_cli, &Cli::busyChanged, this, [this](bool busy) {
         for (auto *b : std::initializer_list<QWidget *>{m_backup, m_restore, m_sync, m_git})
             b->setEnabled(!busy);
+        if (!busy && !m_info.isEmpty())
+            m_line->setText(lastBackup());
     });
     connect(m_tree, &QTreeWidget::itemChanged, this, [this] {
         if (!m_loading)
@@ -136,7 +146,7 @@ Window::Window()
             reload();
         });
     });
-    connect(m_backup, &QToolButton::clicked, this, [this] { m_cli->run({"backup"}, this, [this](const QJsonValue &) { reload(); }); });
+    connect(m_backup, &QToolButton::clicked, this, [this] { m_line->setText(i18n("Backing up…")); m_cli->run({"backup"}, this, [this](const QJsonValue &) { reload(); }); });
     connect(m_sync, &QPushButton::clicked, this, &Window::sync);
     connect(change, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, i18n("Choose the Karry folder"), m_info["config"].toObject()["path"].toString());
@@ -163,6 +173,10 @@ void Window::message(const QString &text, bool error, const QString &undoId)
     m_bar->setMessageType(error ? KMessageWidget::Error : KMessageWidget::Positive);
     m_bar->setText(text);
     m_bar->animatedShow();
+    if (error)
+        m_barTimer.stop();
+    else
+        m_barTimer.start(undoId.isEmpty() ? 4000 : 15000);
 }
 
 QString Window::lastBackup() const

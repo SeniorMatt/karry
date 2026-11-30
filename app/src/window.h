@@ -34,6 +34,7 @@ private:
 
     Cli *m_cli;
     KMessageWidget *m_bar;
+    QTimer m_barTimer;
     QAction *m_undo;
     QString m_undoId;
     QTreeWidget *m_tree;
