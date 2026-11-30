@@ -3,7 +3,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
-class QRadioButton;
+class QPushButton;
 
 // What a restore or sync would change. Accepting it is the only way anything gets written.
 class Confirm : public QDialog
@@ -14,5 +14,5 @@ public:
     QJsonArray remoteWins() const; // conflicts where the user chose the other computer's value
 
 private:
-    QList<QPair<QString, QRadioButton *>> m_theirs;
+    QList<QPair<QString, QPushButton *>> m_theirs;
 };

@@ -6,12 +6,12 @@
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QHeaderView>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QScrollArea>
-#include <QTreeWidget>
+#include <QSet>
+#include <QTimer>
 #include <QVBoxLayout>
 
 static QLabel *text(const QString &t, bool bold = false)
@@ -24,21 +24,19 @@ static QLabel *text(const QString &t, bool bold = false)
     return l;
 }
 
-static QWidget *warning(const QString &t)
+// icon (or empty space) on the left, text on the right
+static QWidget *row(const QString &icon, QWidget *body)
 {
     auto *w = new QWidget;
     auto *h = new QHBoxLayout(w);
     h->setContentsMargins(0, 0, 0, 0);
     auto *i = new QLabel;
-    i->setPixmap(QIcon::fromTheme("dialog-warning").pixmap(16, 16));
+    i->setFixedSize(16, 16);
+    if (!icon.isEmpty())
+        i->setPixmap(QIcon::fromTheme(icon).pixmap(16, 16));
     h->addWidget(i, 0, Qt::AlignTop);
-    h->addWidget(text(t), 1);
+    h->addWidget(body, 1);
     return w;
-}
-
-static QString setting(const QJsonObject &c)
-{
-    return QString("%1 › %2").arg(c["group"].toString().remove('[').remove(']'), c["key"].toString());
 }
 
 bool Confirm::needed(const QJsonObject &r)
@@ -51,94 +49,151 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     : QDialog(parent)
 {
     setWindowTitle(title);
-    resize(560, 560);
     const QJsonObject plan = r["plan"].toObject();
     auto *page = new QWidget;
     auto *v = new QVBoxLayout(page);
     v->setContentsMargins(0, 0, 8, 0);
+    v->setSpacing(8);
 
-    auto *tree = new QTreeWidget;
-    tree->setHeaderLabels({i18n("Setting"), i18n("Change")});
-    tree->setIconSize({16, 16});
-    tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    QMap<QString, QTreeWidgetItem *> catItems, fileItems;
+    // Friendly names of apps and actions ("org.kde.dolphin.desktop" -> "Dolphin"), as far as the backup knows them
+    QHash<QString, QString> friendly;
+    for (const QJsonValue &cv : plan["changes"].toArray())
+        if (cv["key"].toString() == "_k_friendly_name")
+            friendly[cv["group"].toString().remove('[').remove(']')] = cv["value"].toString();
+    auto name = [&](QString g) {
+        g.remove('[').remove(']');
+        return friendly.value(g, g.endsWith(".desktop") ? g.chopped(8) : g);
+    };
+
+    // One line per category; the raw list goes into the details
+    QStringList order, details;
+    QMap<QString, int> settings, files;
+    QMap<QString, QStringList> lines;
     QStringList hints;
     for (const QJsonValue &cv : plan["changes"].toArray()) {
         const QJsonObject c = cv.toObject();
-        const QString type = c["type"].toString(), cat = c["category"].toString(), file = c["store_path"].toString();
+        const QString type = c["type"].toString(), cat = c["category"].toString();
         if (type == "InstallHint") {
             hints << c["command"].toString();
             continue;
         }
-        if (type == "NeedsLogout")
+        if (type == "NeedsLogout" || c["key"].toString().startsWith("_k_"))
             continue;
-        auto *&ci = catItems[cat];
-        if (!ci) {
-            ci = new QTreeWidgetItem(tree, {cats[cat].toObject()["name"].toString(cat)});
-            ci->setIcon(0, QIcon::fromTheme(cats[cat].toObject()["icon"].toString()));
-        }
-        const QString name = QFileInfo(file).fileName();
+        if (!order.contains(cat))
+            order << cat;
         if (type == "WriteFile") {
-            new QTreeWidgetItem(ci, {name, c["existing"].toBool() ? i18n("replace file") : i18n("new file")});
+            files[cat]++;
+            lines[cat] << QString("%1 (%2)").arg(QFileInfo(c["store_path"].toString()).fileName(), c["existing"].toBool() ? i18n("replace") : i18n("new"));
             continue;
         }
-        auto *&fi = fileItems[file];
-        if (!fi)
-            fi = new QTreeWidgetItem(ci, {name});
-        const QString change = type == "DeleteKey" ? i18n("%1 → removed", c["old"].toString()) : c["old"].isNull() ? c["value"].toString() : QString("%1 → %2").arg(c["old"].toString(), c["value"].toString());
-        auto *k = new QTreeWidgetItem(fi, {setting(c), change});
-        k->setToolTip(1, change);
-        fi->setText(1, i18np("%1 setting", "%1 settings", fi->childCount()));
+        settings[cat]++;
+        const bool shortcut = c["store_path"].toString().endsWith("kglobalshortcutsrc");
+        auto val = [&](const QJsonValue &x) { return shortcut ? x.toString().section(',', 0, 0).replace('\t', ", ") : x.toString(); };
+        const QString change = type == "DeleteKey" ? i18n("removed") : c["old"].isNull() ? val(c["value"]) : QString("%1 → %2").arg(val(c["old"]), val(c["value"]));
+        lines[cat] << QString("%1 › %2: %3").arg(shortcut ? name(c["group"].toString()) : QFileInfo(c["store_path"].toString()).fileName(), c["key"].toString(), change);
     }
-    if (tree->topLevelItemCount()) {
-        v->addWidget(text(i18n("These will change on this computer:"), true));
-        tree->expandAll();
-        tree->setFixedHeight(180);
-        v->addWidget(tree);
-    } else {
-        delete tree;
+    for (const QString &cat : order) {
+        QStringList parts;
+        if (settings[cat])
+            parts << i18np("%1 setting", "%1 settings", settings[cat]);
+        if (files[cat])
+            parts << i18n("%1 to copy", files[cat]);
+        v->addWidget(row(cats[cat].toObject()["icon"].toString(), text(QString("%1 — %2").arg(cats[cat].toObject()["name"].toString(cat), parts.join(", ")))));
+        details << cats[cat].toObject()["name"].toString(cat) + "\n    " + lines[cat].join("\n    ");
     }
 
+    // Shortcut problems in one line, the (de-duplicated) list in the details
+    QSet<QString> seen;
+    QStringList problems;
+    int clashes = 0, missing = 0;
+    for (const QJsonValue &iv : plan["shortcut_issues"].toArray()) {
+        const QJsonObject i = iv.toObject();
+        QString msg = i["message"].toString();
+        for (auto it = friendly.cbegin(); it != friendly.cend(); ++it)
+            if (it.key().endsWith(".desktop"))
+                msg.replace(it.key(), it.value());
+        msg.replace(".desktop", "");
+        if (seen.contains(msg))
+            continue;
+        seen << msg;
+        problems << msg;
+        (i["kind"].toString() == "Duplicate" || i["kind"].toString() == "Shadowed" ? clashes : missing)++;
+    }
+    if (!problems.isEmpty()) {
+        QStringList parts;
+        if (clashes)
+            parts << i18np("%1 shortcut clash", "%1 shortcuts clash", clashes);
+        if (missing)
+            parts << i18np("%1 shortcut points to an app that isn't installed", "%1 shortcuts point to apps that aren't installed", missing);
+        v->addWidget(row("dialog-warning", text(parts.join(", "))));
+        details << i18n("Shortcut problems") + "\n    " + problems.join("\n    ");
+    }
+    if (!plan["warnings"].toArray().isEmpty()) {
+        QStringList w;
+        for (const QJsonValue &x : plan["warnings"].toArray())
+            w << x.toString();
+        details << i18n("Notes") + "\n    " + w.join("\n    ");
+    }
+
+    // Things that need an action stay visible
     if (!hints.isEmpty())
         v->addWidget(text(i18n("Install these first. Some themes and plugins come from packages:"), true));
     for (const QString &cmd : hints) {
-        auto *row = new QHBoxLayout;
+        auto *h = new QHBoxLayout;
         auto *code = text(cmd);
         code->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         code->setTextInteractionFlags(Qt::TextSelectableByMouse);
         auto *copy = new QPushButton(QIcon::fromTheme("edit-copy"), i18n("Copy"));
         connect(copy, &QPushButton::clicked, this, [cmd] { QApplication::clipboard()->setText(cmd); });
-        row->addWidget(code, 1);
-        row->addWidget(copy);
-        v->addLayout(row);
+        h->addWidget(code, 1);
+        h->addWidget(copy);
+        v->addLayout(h);
     }
-    for (const QJsonValue &i : plan["shortcut_issues"].toArray())
-        v->addWidget(warning(i.toObject()["message"].toString()));
-    for (const QJsonValue &w : plan["warnings"].toArray())
-        v->addWidget(text(w.toString()));
-    if (plan["needs_logout"].toBool())
-        v->addWidget(text(i18n("Log out and back in to finish."), true));
     const QJsonArray conflicts = r["conflicts"].toArray();
     if (!conflicts.isEmpty())
-        v->addWidget(text(i18n("Both computers changed these. Choose which value to keep:"), true));
+        v->addWidget(text(i18n("Both computers changed these. Which one do you want?"), true));
     for (const QJsonValue &cv : conflicts) {
         const QJsonObject c = cv.toObject();
         const QString mine = c["local"].isNull() ? i18n("(not set)") : c["local"].toString(), other = c["remote"].isNull() ? i18n("(not set)") : c["remote"].toString();
-        v->addWidget(text(c["key"].toString().isEmpty() ? QFileInfo(c["store_path"].toString()).fileName() : setting(c)));
-        auto *keep = new QRadioButton(i18n("Keep mine: %1", mine)), *use = new QRadioButton(i18n("Use theirs: %1", other));
-        keep->setChecked(true);
+        auto *h = new QHBoxLayout;
+        auto *l = new QLabel(c["key"].toString().isEmpty() ? QFileInfo(c["store_path"].toString()).fileName() : QString("%1 › %2").arg(name(c["group"].toString()), c["key"].toString()));
+        l->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        auto *keep = new QPushButton(i18n("Keep mine")), *use = new QPushButton(i18n("Use theirs"));
+        keep->setToolTip(mine);
+        use->setToolTip(other);
         auto *g = new QButtonGroup(page);
-        g->addButton(keep);
-        g->addButton(use);
-        v->addWidget(keep);
-        v->addWidget(use);
+        for (auto *b : {keep, use}) {
+            b->setCheckable(true);
+            g->addButton(b);
+            h->addWidget(b);
+        }
+        keep->setChecked(true);
+        h->insertWidget(0, l, 1);
+        v->addLayout(h);
         m_theirs << qMakePair(QString("%1|%2|%3").arg(c["store_path"].toString(), c["group"].toString(), c["key"].toString()), use);
     }
-
+    if (plan["needs_logout"].toBool())
+        v->addWidget(row("system-log-out", text(i18n("Log out and back in to finish."))));
     if (v->count() == 0)
         v->addWidget(text(i18n("Nothing to change on this computer.")));
-    v->addStretch(0);
+
+    // The list of details, folded away until asked for
+    auto *more = new QLabel;
+    more->setWordWrap(true);
+    auto *toggle = new QPushButton(i18n("Show details"));
+    if (!details.isEmpty()) {
+        more->setText(details.join("\n\n"));
+        more->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        more->hide();
+        toggle->setFlat(true);
+        toggle->setCursor(Qt::PointingHandCursor);
+        toggle->setStyleSheet("QPushButton { color: palette(link); text-align: left; padding: 4px 0; } QPushButton:hover { text-decoration: underline; }");
+        v->addWidget(toggle, 0, Qt::AlignLeft);
+        v->addWidget(more);
+    } else {
+        delete toggle;
+    }
+    v->addStretch(1);
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -152,6 +207,20 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     auto *outer = new QVBoxLayout(this);
     outer->addWidget(scroll, 1);
     outer->addWidget(box);
+
+    // Size to the content, up to a maximum; only then does the one scroll area scroll
+    auto fit = [=, this] {
+        page->layout()->activate();
+        scroll->setMinimumHeight(qMin(page->sizeHint().height(), 520));
+        setMinimumWidth(500);
+        adjustSize();
+    };
+    connect(toggle, &QPushButton::clicked, this, [=, this] {
+        more->setVisible(!more->isVisible());
+        toggle->setText(more->isVisible() ? i18n("Hide details") : i18n("Show details"));
+        QTimer::singleShot(0, this, fit);
+    });
+    fit();
 }
 
 QJsonArray Confirm::remoteWins() const
