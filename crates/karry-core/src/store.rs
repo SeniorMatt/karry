@@ -97,7 +97,7 @@ pub struct BackupReport {
 /// Refuses to replace another machine's shared data (use sync instead) unless `force`.
 pub fn backup(ctx: &Ctx, store: &Store, only: Option<&[String]>, force: bool) -> Result<BackupReport> {
     let inv = scan::selected(ctx)?;
-    let me = MachineInfo::detect(ctx);
+    let me = ctx.machine();
     if let Some(m) = store.manifest(&Part::Shared)?.filter(|m| m.machine.id != me.id && !force) {
         return err(format!("this setup belongs to {}; back up would overwrite it. Use sync to join it", m.machine.hostname));
     }
@@ -118,6 +118,9 @@ pub fn backup(ctx: &Ctx, store: &Store, only: Option<&[String]>, force: bool) ->
             if !have.contains(rel.as_str()) {
                 let _ = std::fs::remove_file(e.path());
             }
+        }
+        for e in WalkDir::new(&d).min_depth(1).contents_first(true).into_iter().flatten().filter(|e| e.file_type().is_dir()) {
+            let _ = std::fs::remove_dir(e.path()); // fails while it still holds files
         }
     }
     let plugins = plugins::records(ctx);
@@ -169,7 +172,7 @@ pub struct Incoming {
 /// Checks everything before anything is written: paths, symlinks, hashes, catalog coverage, secrets, syntax.
 pub fn validate(ctx: &Ctx, store: &Store) -> Report {
     let mut r = Report::default();
-    let me = MachineInfo::detect(ctx);
+    let me = ctx.machine();
     for d in ["shared", "machines"] {
         for e in WalkDir::new(store.root.join(d)).follow_links(false).into_iter().flatten() {
             if e.file_type().is_symlink() {
@@ -271,7 +274,7 @@ pub fn load(ctx: &Ctx, store: &Store, only: Option<&[String]>) -> Result<Incomin
     if !rep.errors.is_empty() {
         return Err(Error::Validation(rep.errors));
     }
-    let me = MachineInfo::detect(ctx);
+    let me = ctx.machine();
     let mut inc = Incoming { warnings: rep.warnings, ..Default::default() };
     let exclude = scan::exclusions(ctx);
     for part in [Part::Shared, Part::Machine(me.id.clone())] {
@@ -446,10 +449,18 @@ fn pack(store: &Store, path: &Path) -> Result<()> {
 
 /// Unpack a `.karry` file into a fresh temp dir and open it as a Store. Rejects links and paths that leave the dir.
 pub fn import(path: &Path) -> Result<Store> {
-    use std::path::Component;
     let dest = std::env::temp_dir().join(format!("karry-import-{}-{}-{}", std::process::id(), now_stamp().0, unique()));
     let _ = std::fs::remove_dir_all(&dest);
     io(std::fs::create_dir_all(&dest), &dest)?;
+    let r = import_into(path, dest.clone());
+    if r.is_err() {
+        let _ = std::fs::remove_dir_all(&dest); // never leave a half-unpacked copy behind
+    }
+    r
+}
+
+fn import_into(path: &Path, dest: PathBuf) -> Result<Store> {
+    use std::path::Component;
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(io(std::fs::File::open(path), path)?));
     for e in io(ar.entries(), path)? {
         let mut e = io(e, path)?;

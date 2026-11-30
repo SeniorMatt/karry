@@ -2,7 +2,7 @@
 use crate::apply::{self, Plan};
 use crate::catalog::{Kind, Scope};
 use crate::kconfig::{diff, merge3, Conflict, KConfig};
-use crate::plugins::{self, MachineInfo};
+use crate::plugins;
 use crate::scan::{self, Item};
 use crate::store::{self, Content, Desired, Incoming, Manifest, Part, Snapshot, Store};
 use crate::{atomic_write, err, io, now_stamp, sha256, Cmd, Ctx, Error, Result};
@@ -117,7 +117,7 @@ impl Backend for GitBackend {
 // ---- config (karry.toml)
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Config {
-    pub kind: String, // "folder" | "git"
+    pub kind: String, // "folder" | "git" | "none" (no folder: only what to leave out is saved)
     pub path: PathBuf,
     pub url: Option<String>,
     #[serde(default)]
@@ -135,10 +135,16 @@ pub fn load_config(ctx: &Ctx) -> Result<Option<Config>> {
         Err(_) => Ok(None),
     }
 }
+/// What to leave out survives a damaged or missing karry.toml as "nothing".
+fn old_exclude(ctx: &Ctx) -> Vec<String> {
+    load_config(ctx).ok().flatten().map(|c| c.exclude).unwrap_or_default()
+}
+pub fn init_none(ctx: &Ctx) -> Result<Config> {
+    save(ctx, Config { kind: "none".into(), path: PathBuf::new(), url: None, sync: false, exclude: old_exclude(ctx) })
+}
 pub fn init_folder(ctx: &Ctx, dir: &Path) -> Result<Config> {
     Store::create(dir)?;
-    let old = load_config(ctx)?;
-    save(ctx, Config { kind: "folder".into(), path: dir.into(), url: None, sync: old.as_ref().is_some_and(|c| c.sync && c.kind == "folder"), exclude: old.map(|c| c.exclude).unwrap_or_default() })
+    save(ctx, Config { kind: "folder".into(), path: dir.into(), url: None, sync: true, exclude: old_exclude(ctx) })
 }
 pub fn init_git(ctx: &Ctx, url: &str) -> Result<Config> {
     let dir = ctx.roots.karry_state().join("repo");
@@ -156,7 +162,7 @@ pub fn init_git(ctx: &Ctx, url: &str) -> Result<Config> {
         }
     }
     Store::create(&dir)?;
-    save(ctx, Config { kind: "git".into(), path: dir, url: Some(url.into()), sync: true, exclude: load_config(ctx)?.map(|c| c.exclude).unwrap_or_default() })
+    save(ctx, Config { kind: "git".into(), path: dir, url: Some(url.into()), sync: true, exclude: old_exclude(ctx) })
 }
 pub fn save(ctx: &Ctx, c: Config) -> Result<Config> {
     atomic_write(&config_path(ctx), toml::to_string(&c).unwrap().as_bytes(), None)?;
@@ -207,7 +213,7 @@ pub fn sync(ctx: &Ctx, store: &Store, backend: &dyn Backend, opts: &SyncOptions)
         return Err(Error::Validation(v.errors));
     }
     rep.warnings = v.warnings.into_iter().filter(|w| !w.contains("different machine")).collect(); // other machines' dirs are normal in a shared store
-    let me = MachineInfo::detect(ctx);
+    let me = ctx.machine();
     let inv = scan::selected(ctx)?;
     let remote_m = store.manifest(&Part::Shared)?;
     let remote_items: BTreeMap<String, Item> = remote_m.iter().flat_map(|m| m.items.clone()).map(|i| (i.store_path.clone(), i)).collect();

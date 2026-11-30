@@ -494,3 +494,13 @@ fn export_saves_current_settings_without_any_backup_and_empty_file_is_rejected()
     tb.into_inner().unwrap().finish().unwrap();
     assert!(store::import(&empty).err().unwrap().to_string().contains("This file has no settings in it."));
 }
+
+#[test]
+fn detecting_the_machine_starts_no_program() {
+    let t = tempfile::tempdir().unwrap();
+    let rec = std::sync::Arc::new(karry_core::RecordingRunner::new());
+    let ctx = karry_core::Ctx::new(karry_core::Roots::under(t.path())).unwrap().with_runner(rec.clone(), Some(false));
+    let m = ctx.machine();
+    assert!(!m.id.is_empty());
+    assert!(rec.calls().is_empty(), "{:?}", rec.calls());
+}

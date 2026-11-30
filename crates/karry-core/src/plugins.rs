@@ -46,16 +46,14 @@ impl MachineInfo {
         let id = field("ID").unwrap_or_default();
         let like: Vec<String> = field("ID_LIKE").unwrap_or_default().split_whitespace().map(String::from).collect();
         let host = std::fs::read_to_string(r.sys_path("/etc/hostname")).map(|s| s.trim().to_string()).ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into());
-        let ver = |cmd: &str, re: &str| {
-            ctx.run(cmd).and_then(|o| regex::Regex::new(re).ok()?.captures(&o.stdout)?.get(1).map(|m| m.as_str().to_string()))
-        };
         MachineInfo {
             id: crate::sha256(raw.trim().as_bytes())[..16].to_string(),
             hostname: host,
             family: ctx.packages.family_of(&id, &like),
             distro: id,
-            plasma: ver("plasmashell --version", r"(\d+\.\d+(?:\.\d+)?)"),
-            frameworks: ver("kreadconfig6 --version", r"Frameworks:\s*(\S+)"),
+            // no program is started here (plasmashell aborts without a session): the session tells the major version
+            plasma: std::env::var("KDE_SESSION_VERSION").ok().filter(|v| !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit())),
+            frameworks: None,
         }
     }
 }
@@ -158,7 +156,7 @@ pub struct PluginRecord {
 /// User-installed plugins plus system plugins the configs reference (with their owning package).
 pub fn records(ctx: &Ctx) -> Vec<PluginRecord> {
     let all = installed(&ctx.roots, &ctx.catalog);
-    let family = MachineInfo::detect(ctx).family;
+    let family = ctx.machine().family;
     let mut out: Vec<PluginRecord> = vec![];
     let mk = |f: &Found| PluginRecord { id: f.id.clone(), entry_id: f.entry_id.clone(), origin: f.origin, name: f.name.clone(), version: f.version.clone(), package: None, packages: BTreeMap::new() };
     for f in all.iter().filter(|f| f.origin == Origin::User) {
@@ -196,7 +194,7 @@ pub struct Hint {
 /// System plugins from a backup that this machine lacks: what to install.
 pub fn hints(ctx: &Ctx, recs: &[PluginRecord]) -> Vec<Hint> {
     let have = installed(&ctx.roots, &ctx.catalog);
-    let me = MachineInfo::detect(ctx);
+    let me = ctx.machine();
     let mut out = vec![];
     for r in recs.iter().filter(|r| r.origin == Origin::System) {
         if have.iter().any(|f| f.id == r.id && f.entry_id == r.entry_id) {

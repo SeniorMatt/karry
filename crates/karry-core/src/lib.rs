@@ -83,7 +83,7 @@ impl Roots {
             data: env("XDG_DATA_HOME").unwrap_or(home.join(".local/share")),
             state: env("XDG_STATE_HOME").unwrap_or(home.join(".local/state")),
             home,
-            sys: PathBuf::from("/"),
+            sys: env("KARRY_SYSROOT").unwrap_or(PathBuf::from("/")), // tests point this at a fake /etc and /usr
             path_dirs: std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(),
         }
     }
@@ -240,7 +240,8 @@ pub trait Runner: Send + Sync {
 pub struct RealRunner;
 impl Runner for RealRunner {
     fn run(&self, cmd: &Cmd) -> std::io::Result<Output> {
-        let o = std::process::Command::new(&cmd.program).args(&cmd.args).output()?;
+        // never wait for a password or a host-key question: fail instead
+        let o = std::process::Command::new(&cmd.program).args(&cmd.args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or("ssh -o BatchMode=yes".into())).stdin(std::process::Stdio::null()).output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&o.stdout).into(),
@@ -287,16 +288,22 @@ pub struct Ctx {
     pub runner: Arc<dyn Runner>,
     /// None = ask the system (`pgrep -x plasmashell`); Some(b) = fixed answer (tests).
     pub plasma: Option<bool>,
+    machine: Arc<std::sync::OnceLock<plugins::MachineInfo>>,
 }
 impl Ctx {
     pub fn new(roots: Roots) -> Result<Ctx> {
         let catalog = Catalog::load(&roots)?;
-        Ok(Ctx { roots, catalog: Arc::new(catalog), packages: Arc::new(Packages::embedded()?), runner: Arc::new(RealRunner), plasma: None })
+        Ok(Ctx { roots, catalog: Arc::new(catalog), packages: Arc::new(Packages::embedded()?), runner: Arc::new(RealRunner), plasma: None, machine: Default::default() })
     }
     pub fn with_runner(mut self, r: Arc<dyn Runner>, plasma: Option<bool>) -> Ctx {
         self.runner = r;
         self.plasma = plasma;
+        self.machine = Default::default();
         self
+    }
+    /// This machine, detected once per run.
+    pub fn machine(&self) -> plugins::MachineInfo {
+        self.machine.get_or_init(|| plugins::MachineInfo::detect(self)).clone()
     }
     pub fn plasma_running(&self) -> bool {
         self.plasma.unwrap_or_else(|| self.runner.run(&Cmd::new("pgrep", &["-x", "plasmashell"])).map(|o| o.code == 0).unwrap_or(false))

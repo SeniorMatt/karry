@@ -7,7 +7,7 @@ use std::path::Path;
 const USAGE: &str = "usage: karry-cli [--json] <command>
   status | doctor | snapshots | undo [id]
   backup <dir> [--force] | export <file.karry> | restore <dir|file.karry> [--dry-run] [--only cat,..]
-  sync [--dry-run] | init --folder <dir> | --git <url>
+  sync [--dry-run] | init --folder <dir> | --git <url> | --local | --none
   config [--sync on|off] [--exclude <json list>]
   uninstall [--keep-snapshots] [--yes]";
 
@@ -51,10 +51,10 @@ fn run() -> R {
     };
     let dry = args.iter().any(|a| a == "--dry-run");
     let ctx = Ctx::new(Roots::from_env())?;
-    let config = || sync::load_config(&ctx).and_then(|c| c.ok_or_else(|| karry_core::Error::Msg("not set up: run `karry-cli init`".into())));
+    let config = || sync::load_config(&ctx).and_then(|c| c.filter(|c| c.kind != "none").ok_or_else(|| karry_core::Error::Msg("not set up: run `karry-cli init`".into())));
     match cmd.as_str() {
         "status" => {
-            let cfg = sync::load_config(&ctx)?;
+            let cfg = sync::load_config(&ctx).ok().flatten().filter(|c| c.kind != "none");
             let store = cfg.and_then(|c| Store::open(&c.path).ok());
             let s = scan::status(&ctx, store.as_ref())?;
             show(json, &s, || {
@@ -94,13 +94,17 @@ fn run() -> R {
         "restore" => {
             let dir = args.get(1).filter(|a| !a.starts_with("--"));
             let only: Option<Vec<String>> = opt(&args, "--only").map(|s| s.split(',').map(String::from).collect());
+            let imported = dir.is_some_and(|d| d.ends_with(".karry"));
             let st = match dir {
-                Some(d) if d.ends_with(".karry") => store::import(Path::new(d))?,
+                Some(d) if imported => store::import(Path::new(d))?,
                 Some(d) => Store::open(Path::new(d))?,
                 None => Store::open(&config()?.path)?,
             };
-            let inc = store::load(&ctx, &st, only.as_deref())?;
-            let r = apply::apply(&ctx, &inc, "restore", false, dry)?;
+            let r = store::load(&ctx, &st, only.as_deref()).and_then(|inc| apply::apply(&ctx, &inc, "restore", false, dry));
+            if imported {
+                let _ = std::fs::remove_dir_all(&st.root); // the unpacked copy
+            }
+            let r = r?;
             show(json, &r, || {
                 let mut t = plan_text(&r.plan);
                 if let Some(s) = &r.snapshot {
@@ -126,17 +130,17 @@ fn run() -> R {
             });
         }
         "init" => {
-            let c = if args.iter().any(|a| a == "--local") { sync::init_folder(&ctx, &ctx.roots.home.join("Karry"))? } else if let Some(d) = opt(&args, "--folder") { sync::init_folder(&ctx, Path::new(&d))? } else if let Some(u) = opt(&args, "--git") { sync::init_git(&ctx, &u)? } else { return Err(USAGE.into()) };
+            let c = if args.iter().any(|a| a == "--none") { sync::init_none(&ctx)? } else if args.iter().any(|a| a == "--local") { sync::init_folder(&ctx, &ctx.roots.home.join("Karry"))? } else if let Some(d) = opt(&args, "--folder") { sync::init_folder(&ctx, Path::new(&d))? } else if let Some(u) = opt(&args, "--git") { sync::init_git(&ctx, &u)? } else { return Err(USAGE.into()) };
             show(json, &c, || format!("saved {}", sync::config_path(&ctx).display()));
         }
         "info" => {
-            let cfg = sync::load_config(&ctx)?;
-            let source = cfg.as_ref().and_then(|c| Store::open(&c.path).ok()).and_then(|s| s.manifest(&store::Part::Shared).ok().flatten()).map(|m| m.machine).filter(|m| m.id != karry_core::plugins::MachineInfo::detect(&ctx).id);
-            let v = serde_json::json!({ "machine": karry_core::plugins::MachineInfo::detect(&ctx), "config": cfg, "source": source });
+            let (cfg, config_error) = match sync::load_config(&ctx) { Ok(c) => (c, None), Err(e) => (None, Some(e.to_string())) };
+            let source = cfg.as_ref().filter(|c| c.kind != "none").and_then(|c| Store::open(&c.path).ok()).and_then(|s| s.manifest(&store::Part::Shared).ok().flatten()).map(|m| m.machine).filter(|m| m.id != ctx.machine().id);
+            let v = serde_json::json!({ "machine": ctx.machine(), "config": cfg, "config_error": config_error, "source": source });
             show(json, &v, || format!("{}\n", v));
         }
         "config" => {
-            let mut c = config()?;
+            let mut c = match sync::load_config(&ctx).ok().flatten() { Some(c) => c, None => sync::init_none(&ctx)? };
             if let Some(v) = opt(&args, "--sync") {
                 c.sync = v == "on";
             }

@@ -195,7 +195,8 @@ fn scan_path(ctx: &Ctx, e: &Entry, abs: &Path, inv: &mut Inventory) {
             }
         } else {
             let kind = if e.kind == Kind::Dir { Kind::File } else { e.kind };
-            inv.items.push(mk(e.scope, kind, bytes, false));
+            let small = bytes.len() <= 1 << 20; // read once: the backup writes these bytes, not a second read
+            inv.items.push(mk(e.scope, kind, bytes, small));
         }
     }
 }
@@ -252,7 +253,7 @@ pub struct Status {
 
 pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
     let inv = scan(ctx)?;
-    let machine = MachineInfo::detect(ctx);
+    let machine = ctx.machine();
     let mut known = std::collections::BTreeMap::new();
     let mut found = false;
     if let Some(s) = store {

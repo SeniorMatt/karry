@@ -1,7 +1,7 @@
 //! Turn incoming files into a Plan, then execute it (snapshot first, strategies per catalog `apply`).
 use crate::catalog::{Apply, Kind, Scope};
 use crate::kconfig::{self, diff, group_path, KConfig, KeyChange};
-use crate::plugins::{self, MachineInfo};
+use crate::plugins;
 use crate::scan::{self, kconfig_parts};
 use crate::shortcuts::{self, ShortcutIssue};
 use crate::store::{pending_dir, snapshot_create, Incoming, Snapshot};
@@ -111,7 +111,7 @@ pub fn plan(ctx: &Ctx, inc: &Incoming, autostart_opt_in: bool) -> Result<Plan> {
     for h in plugins::hints(ctx, &inc.plugins) {
         p.changes.push(Change { category: "plugins".into(), store_path: String::new(), abs: String::new(), apply: Apply::Package, reload: vec![], what: What::InstallHint { id: h.id, package: h.package, command: h.command } });
     }
-    if let (Some(a), Some(b)) = (inc.source.as_ref().and_then(|s| s.plasma.as_deref()).and_then(plugins::major), MachineInfo::detect(ctx).plasma.as_deref().and_then(plugins::major)) {
+    if let (Some(a), Some(b)) = (inc.source.as_ref().and_then(|s| s.plasma.as_deref()).and_then(plugins::major), ctx.machine().plasma.as_deref().and_then(plugins::major)) {
         if a != b {
             p.warnings.push(format!("backup is from Plasma {a}, this machine runs Plasma {b}"));
         }
