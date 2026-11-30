@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git rust cmake ninja qt6-base ki18n kcoreaddons kwidgetsaddons
+      - run: pacman -Syu --noconfirm --needed base-devel git rust cmake ninja qt6-base ki18n kcoreaddons kwidgetsaddons noto-fonts
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:latest
     steps:
-      - run: pacman -Syu --noconfirm --needed base-devel git rust cmake ninja qt6-base ki18n kcoreaddons kwidgetsaddons
+      - run: pacman -Syu --noconfirm --needed base-devel git rust cmake ninja qt6-base ki18n kcoreaddons kwidgetsaddons noto-fonts
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref || github.ref }}
