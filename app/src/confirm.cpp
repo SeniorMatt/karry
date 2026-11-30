@@ -180,7 +180,8 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     // The list of details, folded away until asked for
     auto *more = new QLabel;
     more->setWordWrap(true);
-    auto *toggle = new QPushButton(i18n("Show details"));
+    auto *toggle = new QPushButton(i18n("Show details"), this);
+    toggle->hide();
     if (!details.isEmpty()) {
         more->setText(details.join("\n\n"));
         more->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -190,8 +191,7 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
         toggle->setStyleSheet("QPushButton { color: palette(link); text-align: left; padding: 4px 0; } QPushButton:hover { text-decoration: underline; }");
         v->addWidget(toggle, 0, Qt::AlignLeft);
         v->addWidget(more);
-    } else {
-        delete toggle;
+        toggle->show();
     }
     v->addStretch(1);
 

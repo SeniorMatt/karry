@@ -63,11 +63,20 @@ Window::Window()
     m_git->setCursor(Qt::PointingHandCursor);
     m_git->setStyleSheet("QPushButton { color: palette(link); text-align: left; padding: 0 0 0 24px; } QPushButton:hover { text-decoration: underline; }");
 
-    m_backup = new QPushButton(i18n("Back up"));
+    m_backup = new QToolButton;
+    m_backup->setText(i18n("Back up"));
+    m_backup->setPopupMode(QToolButton::MenuButtonPopup);
     QPalette p = m_backup->palette();
     p.setColor(QPalette::Button, p.color(QPalette::Highlight));
     p.setColor(QPalette::ButtonText, p.color(QPalette::HighlightedText));
     m_backup->setPalette(p);
+    auto *backupMenu = new QMenu(m_backup);
+    backupMenu->addAction(QIcon::fromTheme("document-export"), i18n("Export to a .karry file…"), this, [this] {
+        const QString f = QFileDialog::getSaveFileName(this, i18n("Export setup"), QDir::homePath() + "/kde-setup-" + QDate::currentDate().toString(Qt::ISODate) + ".karry", i18n("Karry files (*.karry)"));
+        if (!f.isEmpty())
+            m_cli->run({"export", f}, this, [this, f](const QJsonValue &) { message(i18n("Saved %1.", f), false); });
+    });
+    m_backup->setMenu(backupMenu);
     m_restore = new QPushButton(i18n("Restore…"));
     m_sync = new QPushButton(i18n("Sync"));
     auto *restoreMenu = new QMenu(m_restore);
@@ -77,32 +86,19 @@ Window::Window()
         if (!f.isEmpty())
             restore(f);
     });
+    restoreMenu->addSeparator();
+    restoreMenu->addAction(QIcon::fromTheme("view-history"), i18n("Undo an earlier restore…"), this, &Window::undoDialog);
     m_restore->setMenu(restoreMenu);
+    m_backup->setMinimumHeight(m_restore->sizeHint().height());
 
-    m_menu = new QToolButton;
-    m_menu->setIcon(QIcon::fromTheme("application-menu"));
-    m_menu->setPopupMode(QToolButton::InstantPopup);
-    m_menu->setAutoRaise(true);
-    auto *menu = new QMenu(m_menu);
-    menu->addAction(QIcon::fromTheme("document-export"), i18n("Export to file…"), this, [this] {
-        const QString f = QFileDialog::getSaveFileName(this, i18n("Export setup"), QDir::homePath() + "/kde-setup-" + QDate::currentDate().toString(Qt::ISODate) + ".karry", i18n("Karry files (*.karry)"));
-        if (!f.isEmpty())
-            m_cli->run({"export", f}, this, [this, f](const QJsonValue &) { message(i18n("Saved %1.", f), false); });
-    });
-    menu->addAction(QIcon::fromTheme("view-history"), i18n("Undo older changes…"), this, &Window::undoDialog);
-    menu->addSeparator();
-    menu->addAction(QIcon::fromTheme("help-about"), i18n("About Karry"), this, [this] {
-        QMessageBox::about(this, i18n("About Karry"), i18n("<b>Karry %1</b><br>Back up, restore and sync your Plasma setup.<br>GPL-3.0-or-later", QString(KARRY_VERSION)));
-    });
-    menu->addAction(QIcon::fromTheme("edit-delete"), i18n("Uninstall Karry…"), this, &Window::uninstall);
-    m_menu->setMenu(menu);
+    auto *uninstallLink = new QPushButton(i18n("Uninstall Karry…"));
+    uninstallLink->setFlat(true);
+    uninstallLink->setCursor(Qt::PointingHandCursor);
+    uninstallLink->setStyleSheet("QPushButton { color: palette(link); padding: 0; } QPushButton:hover { text-decoration: underline; }");
+    connect(uninstallLink, &QPushButton::clicked, this, &Window::uninstall);
 
     auto *central = new QWidget;
     auto *v = new QVBoxLayout(central);
-    v->addWidget(m_bar);
-    v->addWidget(m_tree, 1);
-    v->addWidget(m_line);
-    v->addSpacing(6);
     auto *folder = new QHBoxLayout;
     folder->addWidget(m_folder, 1);
     folder->addWidget(change);
@@ -111,16 +107,22 @@ Window::Window()
     v->addWidget(m_git);
     v->addSpacing(6);
     auto *buttons = new QHBoxLayout;
-    for (auto *b : {m_backup, m_restore, m_sync})
+    buttons->addWidget(m_backup);
+    for (auto *b : {m_restore, m_sync})
         buttons->addWidget(b);
     buttons->addStretch(1);
-    buttons->addWidget(m_menu);
     v->addLayout(buttons);
+    v->addWidget(m_bar);
+    v->addWidget(m_tree, 1);
+    auto *bottom = new QHBoxLayout;
+    bottom->addWidget(m_line, 1);
+    bottom->addWidget(uninstallLink);
+    v->addLayout(bottom);
     setCentralWidget(central);
 
     connect(m_cli, &Cli::failed, this, [this](const QString &e) { message(e, true); });
     connect(m_cli, &Cli::busyChanged, this, [this](bool busy) {
-        for (auto *b : {m_backup, m_restore, m_sync, m_git})
+        for (auto *b : std::initializer_list<QWidget *>{m_backup, m_restore, m_sync, m_git})
             b->setEnabled(!busy);
     });
     connect(m_tree, &QTreeWidget::itemChanged, this, [this] {
@@ -134,7 +136,7 @@ Window::Window()
             reload();
         });
     });
-    connect(m_backup, &QPushButton::clicked, this, [this] { m_cli->run({"backup"}, this, [this](const QJsonValue &) { reload(); }); });
+    connect(m_backup, &QToolButton::clicked, this, [this] { m_cli->run({"backup"}, this, [this](const QJsonValue &) { reload(); }); });
     connect(m_sync, &QPushButton::clicked, this, &Window::sync);
     connect(change, &QPushButton::clicked, this, [this] {
         const QString d = QFileDialog::getExistingDirectory(this, i18n("Choose the Karry folder"), m_info["config"].toObject()["path"].toString());
@@ -199,6 +201,8 @@ void Window::reload()
             for (const QJsonValue &c : m_status["categories"].toArray())
                 m_cats[c["id"].toString()] = c;
             fillTree();
+            if (!m_tree->topLevelItemCount())
+                message(i18n("Karry found no settings to back up on this computer."), true);
         });
         if (on)
             m_cli->run({"sync", "--dry-run"}, this, [this](const QJsonValue &r) {

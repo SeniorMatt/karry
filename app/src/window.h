@@ -39,8 +39,8 @@ private:
     QTreeWidget *m_tree;
     QLabel *m_line, *m_folder;
     QCheckBox *m_syncBox;
-    QPushButton *m_backup, *m_restore, *m_sync, *m_git;
-    QToolButton *m_menu;
+    QPushButton *m_restore, *m_sync, *m_git;
+    QToolButton *m_backup;
     QTimer m_saveTimer;
     QJsonObject m_info, m_status, m_cats;
     bool m_loading = false;
