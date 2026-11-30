@@ -8,6 +8,7 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSet>
@@ -33,16 +34,22 @@ static QWidget *row(const QString &icon, QWidget *body)
     auto *i = new QLabel;
     i->setFixedSize(16, 16);
     if (!icon.isEmpty())
-        i->setPixmap(QIcon::fromTheme(icon).pixmap(16, 16));
+        i->setPixmap(QIcon::fromTheme(icon).pixmap(QSize(16, 16), i->devicePixelRatioF()));
     h->addWidget(i, 0, Qt::AlignTop);
     h->addWidget(body, 1);
     return w;
 }
 
+// True when the dialog would show something. Hidden bookkeeping entries (_k_*, logout notes) don't count.
 bool Confirm::needed(const QJsonObject &r)
 {
     const QJsonObject plan = r["plan"].toObject();
-    return !plan["changes"].toArray().isEmpty() || !r["conflicts"].toArray().isEmpty() || !plan["shortcut_issues"].toArray().isEmpty();
+    for (const QJsonValue &cv : plan["changes"].toArray()) {
+        const QString type = cv["type"].toString();
+        if (type == "InstallHint" || (type != "NeedsLogout" && !cv["key"].toString().startsWith("_k_")))
+            return true;
+    }
+    return !r["conflicts"].toArray().isEmpty() || !plan["shortcut_issues"].toArray().isEmpty() || plan["needs_logout"].toBool();
 }
 
 Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &title, const QString &action, QWidget *parent)
@@ -52,7 +59,6 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     const QJsonObject plan = r["plan"].toObject();
     auto *page = new QWidget;
     auto *v = new QVBoxLayout(page);
-    v->setContentsMargins(0, 0, 8, 0);
     v->setSpacing(8);
 
     // Friendly names of apps and actions ("org.kde.dolphin.desktop" -> "Dolphin"), as far as the backup knows them
@@ -92,6 +98,8 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
         const QString change = type == "DeleteKey" ? i18n("removed") : c["old"].isNull() ? val(c["value"]) : QString("%1 → %2").arg(val(c["old"]), val(c["value"]));
         lines[cat] << QString("%1 › %2: %3").arg(shortcut ? name(c["group"].toString()) : QFileInfo(c["store_path"].toString()).fileName(), c["key"].toString(), change);
     }
+    if (!order.isEmpty())
+        v->addWidget(text(i18n("This will change on this computer:"), true));
     for (const QString &cat : order) {
         QStringList parts;
         if (settings[cat])
@@ -174,39 +182,30 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     }
     if (plan["needs_logout"].toBool())
         v->addWidget(row("system-log-out", text(i18n("Log out and back in to finish."))));
-    const bool nothing = v->count() == 0;
-    if (nothing)
-        v->addWidget(text(i18n("Nothing to change on this computer.")));
 
-    // The list of details, folded away until asked for
-    auto *more = new QLabel;
-    more->setWordWrap(true);
-    auto *toggle = new QPushButton(i18n("Show details"), this);
-    toggle->hide();
-    if (!details.isEmpty()) {
-        more->setText(details.join("\n\n"));
-        more->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        more->hide();
-        toggle->setFlat(true);
-        toggle->setCursor(Qt::PointingHandCursor);
-        toggle->setStyleSheet("QPushButton { color: palette(link); text-align: left; padding: 4px 0; } QPushButton:hover { text-decoration: underline; }");
-        v->addWidget(toggle, 0, Qt::AlignLeft);
-        v->addWidget(more);
-        toggle->show();
-    }
-    v->addStretch(1);
+    // The list of details, folded away until asked for (a plain text box: a restore can list thousands of lines)
+    auto *more = new QPlainTextEdit;
+    more->setReadOnly(true);
+    more->setLineWrapMode(QPlainTextEdit::NoWrap);
+    more->setPlainText(details.join("\n\n"));
+    more->hide();
+    auto *toggle = new QPushButton(i18n("Show details"));
+    toggle->setFlat(true);
+    toggle->setVisible(!details.isEmpty());
+    v->addWidget(toggle, 0, Qt::AlignLeft);
+    v->addWidget(more, 1);
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(page);
-    auto *box = new QDialogButtonBox(nothing ? QDialogButtonBox::Close : QDialogButtonBox::Cancel);
-    if (!nothing) {
-        auto *ok = box->addButton(action, QDialogButtonBox::AcceptRole);
-        ok->setDefault(true);
-    }
+    auto *box = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Cancel)->setAutoDefault(false);
+    box->addButton(action, QDialogButtonBox::AcceptRole)->setDefault(true);
     connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    for (auto *b : page->findChildren<QPushButton *>())
+        b->setAutoDefault(false); // only the action button answers Enter
     auto *outer = new QVBoxLayout(this);
     outer->addWidget(scroll, 1);
     outer->addWidget(box);
@@ -214,8 +213,9 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     // Size to the content, up to a maximum; only then does the one scroll area scroll
     auto fit = [=, this] {
         page->layout()->activate();
-        scroll->setMinimumHeight(qMin(page->sizeHint().height(), 520));
-        setMinimumWidth(500);
+        const int em = fontMetrics().height();
+        scroll->setMinimumHeight(qMin(page->sizeHint().height(), 28 * em));
+        setMinimumWidth(32 * em);
         adjustSize();
     };
     connect(toggle, &QPushButton::clicked, this, [=, this] {
