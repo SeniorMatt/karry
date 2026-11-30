@@ -87,8 +87,8 @@ fn run() -> R {
             show(json, &r, || format!("backed up {} shared and {} machine files, {} plugin records; {} secret/unsafe items skipped", r.shared, r.machine, r.plugins, r.skipped.len()));
         }
         "export" => {
-            let (f, c) = (args.get(1).ok_or(USAGE)?, config()?);
-            store::export(&Store::open(&c.path)?, Path::new(f))?;
+            let f = args.get(1).ok_or(USAGE)?;
+            store::export(&ctx, Path::new(f))?;
             show(json, &serde_json::json!({ "file": f }), || format!("saved {f}"));
         }
         "restore" => {

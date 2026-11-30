@@ -456,11 +456,9 @@ fn uninstall_removes_only_karrys_own_files() {
 
 #[test]
 fn export_import_roundtrip_and_malicious_archives_rejected() {
-    let (a, out, b, tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-    let s = Store::create(out.path()).unwrap();
-    store::backup(&source(a.path()).ctx, &s, None, false).unwrap();
+    let (a, b, tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let file = tmp.path().join("setup.karry");
-    store::export(&s, &file).unwrap();
+    store::export(&source(a.path()).ctx, &file).unwrap();
     let t = World::new(b.path(), "bbbb", false);
     let inc = store::load(&t.ctx, &store::import(&file).unwrap(), None).unwrap();
     apply::apply(&t.ctx, &inc, "restore", false, false).unwrap();
@@ -479,4 +477,20 @@ fn export_import_roundtrip_and_malicious_archives_rejected() {
         tb.into_inner().unwrap().finish().unwrap();
         assert!(store::import(&bad).is_err(), "{name}");
     }
+}
+
+#[test]
+fn export_saves_current_settings_without_any_backup_and_empty_file_is_rejected() {
+    let (a, tmp) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let w = source(a.path());
+    let file = tmp.path().join("now.karry");
+    store::export(&w.ctx, &file).unwrap(); // no store folder, no backup ever made
+    w.put("kdeglobals", "[General]\nColorScheme=BreezeLight\n");
+    let inc = store::load(&w.ctx, &store::import(&file).unwrap(), None).unwrap();
+    apply::apply(&w.ctx, &inc, "restore", false, false).unwrap();
+    assert!(w.read("kdeglobals").contains("ColorScheme=BreezeDark"));
+    let empty = tmp.path().join("empty.karry");
+    let tb = tar::Builder::new(flate2::write::GzEncoder::new(std::fs::File::create(&empty).unwrap(), flate2::Compression::default()));
+    tb.into_inner().unwrap().finish().unwrap();
+    assert!(store::import(&empty).err().unwrap().to_string().contains("This file has no settings in it."));
 }

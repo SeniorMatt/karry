@@ -174,7 +174,8 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     }
     if (plan["needs_logout"].toBool())
         v->addWidget(row("system-log-out", text(i18n("Log out and back in to finish."))));
-    if (v->count() == 0)
+    const bool nothing = v->count() == 0;
+    if (nothing)
         v->addWidget(text(i18n("Nothing to change on this computer.")));
 
     // The list of details, folded away until asked for
@@ -199,9 +200,11 @@ Confirm::Confirm(const QJsonObject &r, const QJsonObject &cats, const QString &t
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(page);
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    auto *ok = box->addButton(action, QDialogButtonBox::AcceptRole);
-    ok->setDefault(true);
+    auto *box = new QDialogButtonBox(nothing ? QDialogButtonBox::Close : QDialogButtonBox::Cancel);
+    if (!nothing) {
+        auto *ok = box->addButton(action, QDialogButtonBox::AcceptRole);
+        ok->setDefault(true);
+    }
     connect(box, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
     auto *outer = new QVBoxLayout(this);

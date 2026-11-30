@@ -411,7 +411,21 @@ pub fn undo(ctx: &Ctx, id: Option<&str>) -> Result<Snapshot> {
 }
 
 // ---- single-file export / import (.karry = gzip-compressed tar of the store)
-pub fn export(store: &Store, path: &Path) -> Result<()> {
+fn unique() -> usize {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Saves the current settings of this computer (a fresh backup into a temp store), not the configured folder.
+pub fn export(ctx: &Ctx, path: &Path) -> Result<()> {
+    let tmp = std::env::temp_dir().join(format!("karry-export-{}-{}-{}", std::process::id(), now_stamp().0, unique()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let r = Store::create(&tmp).and_then(|s| backup(ctx, &s, None, true).and_then(|_| pack(&s, path)));
+    let _ = std::fs::remove_dir_all(&tmp);
+    r
+}
+
+fn pack(store: &Store, path: &Path) -> Result<()> {
     let f = io(std::fs::File::create(path), path)?;
     let mut t = tar::Builder::new(flate2::write::GzEncoder::new(f, flate2::Compression::default()));
     for e in walkdir::WalkDir::new(&store.root).min_depth(1).into_iter().filter_entry(|e| e.file_name() != ".git").flatten() {
@@ -424,7 +438,7 @@ pub fn export(store: &Store, path: &Path) -> Result<()> {
 /// Unpack a `.karry` file into a fresh temp dir and open it as a Store. Rejects links and paths that leave the dir.
 pub fn import(path: &Path) -> Result<Store> {
     use std::path::Component;
-    let dest = std::env::temp_dir().join(format!("karry-import-{}-{}", std::process::id(), now_stamp().0));
+    let dest = std::env::temp_dir().join(format!("karry-import-{}-{}-{}", std::process::id(), now_stamp().0, unique()));
     let _ = std::fs::remove_dir_all(&dest);
     io(std::fs::create_dir_all(&dest), &dest)?;
     let mut ar = tar::Archive::new(flate2::read::GzDecoder::new(io(std::fs::File::open(path), path)?));
@@ -438,5 +452,10 @@ pub fn import(path: &Path) -> Result<Store> {
         }
         io(e.unpack_in(&dest).map(|_| ()), &dest)?;
     }
-    Store::open(&dest)
+    let st = if dest.join("karry.json").exists() { Store::open(&dest)? } else { Store { root: dest.clone() } };
+    if st.manifest(&Part::Shared).ok().flatten().is_none_or(|m| m.items.is_empty()) {
+        let _ = std::fs::remove_dir_all(&dest);
+        return err("This file has no settings in it.");
+    }
+    Ok(st)
 }
