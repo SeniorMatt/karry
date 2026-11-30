@@ -154,7 +154,14 @@ struct Ui
     // started and finished: the tree is filled and nothing runs
     bool ready() const { return waitFor([&] { return idle() && tree()->topLevelItemCount() > 0; }); }
     bool settle() const { return waitFor([&] { return idle(); }); }
-    void click(const char *name) const { QTest::mouseClick(button(name), Qt::LeftButton); }
+    void click(const char *name) const
+    {
+        if (auto *l = at<QLabel>(name)) { // a text link
+            if (l->isEnabled())
+                emit l->linkActivated("#");
+        } else
+            QTest::mouseClick(button(name), Qt::LeftButton);
+    }
     QTreeWidgetItem *top(const QString &startsWith) const
     {
         for (int i = 0; i < tree()->topLevelItemCount(); i++)
@@ -248,7 +255,8 @@ inline QByteArray archiveText(const QString &file)
 #define MAIN_FOR(Class) \
     int main(int argc, char **argv) \
     { \
-        qputenv("QT_QPA_PLATFORM", "offscreen"); \
+        if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) \
+            qputenv("QT_QPA_PLATFORM", "offscreen"); \
         QApplication app(argc, argv); \
         KLocalizedString::setApplicationDomain("karry"); \
         QCoreApplication::setOrganizationName("KarryTest"); \

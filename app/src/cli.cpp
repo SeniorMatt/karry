@@ -21,13 +21,12 @@ QString Cli::binary()
     return QFile::exists(beside) ? beside : QStandardPaths::findExecutable("karry-cli");
 }
 
-void Cli::run(const QStringList &args, QObject *context, Done done, Fail fail, bool readOnly)
+void Cli::run(const QStringList &args, QObject *context, Done done, Fail fail, bool readOnly, bool quiet)
 {
-    m_queue.append({args, context, std::move(done), std::move(fail), readOnly});
-    if (!m_active) {
-        m_active = true;
+    m_queue.append({args, context, std::move(done), std::move(fail), readOnly, quiet});
+    m_total++;
+    if (!quiet && m_loud++ == 0)
         emit busyChanged(true);
-    }
     pump();
 }
 
@@ -99,8 +98,7 @@ void Cli::finish(const Job &job, const QJsonValue &value, const QString &error)
         }
     }
     pump();
-    if (m_running == 0 && m_queue.isEmpty()) {
-        m_active = false;
+    m_total--;
+    if (!job.quiet && --m_loud == 0)
         emit busyChanged(false);
-    }
 }

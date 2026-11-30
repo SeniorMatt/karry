@@ -34,6 +34,7 @@ private:
     void applyInfo();
     void fillTree();
     void flush();
+    void finishClosing();
     void saveSelection();
     void updateLine();
     void setBusy(bool busy);

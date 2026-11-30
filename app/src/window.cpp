@@ -22,6 +22,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QStyle>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -46,17 +47,20 @@ static bool covers(const QStringList &off, const QString &id, const QString &pat
     return false;
 }
 
-static QPushButton *flat(const QString &text)
+// A text link in the palette's link colour; Tab reaches it and it shows a focus ring like any link
+static QLabel *link(const QString &text)
 {
-    auto *b = new QPushButton(text);
-    b->setFlat(true);
-    return b;
+    auto *l = new QLabel(QString("<a href=\"#\">%1</a>").arg(text.toHtmlEscaped()));
+    l->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
+    l->setCursor(Qt::PointingHandCursor);
+    return l;
 }
 
 Window::Window()
 {
     setWindowTitle("Karry");
     const int em = fontMetrics().height();
+    setMinimumWidth(28 * em); // narrower and the status line wraps into the rows above it
     resize(30 * em, 36 * em);
     m_cli = new Cli(this);
     m_lastDir = QSettings().value("lastDir", QDir::homePath()).toString();
@@ -120,8 +124,8 @@ Window::Window()
     m_line->setForegroundRole(QPalette::PlaceholderText);
     m_line->setWordWrap(true);
     m_line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto *undoLink = flat(i18n("Undo older changes…"));
-    auto *uninstallLink = flat(i18n("Uninstall Karry…"));
+    auto *undoLink = link(i18n("Undo older changes…"));
+    auto *uninstallLink = link(i18n("Uninstall Karry…"));
 
     auto *import = new QPushButton(QIcon::fromTheme("document-import"), i18n("Import…"));
     m_export = new QPushButton(QIcon::fromTheme("document-export"), i18n("Export…"));
@@ -136,6 +140,9 @@ Window::Window()
         n.first->setObjectName(n.second); // tests find widgets by these
     auto *central = new QWidget;
     auto *v = new QVBoxLayout(central);
+    const int pad = style()->pixelMetric(QStyle::PM_LayoutLeftMargin) + em; // room to breathe, like a System Settings page
+    v->setContentsMargins(pad, pad, pad, pad);
+    v->setSpacing(em / 2);
     v->addWidget(heading);
     v->addWidget(m_bar);
     v->addWidget(m_tree, 1);
@@ -178,8 +185,8 @@ Window::Window()
         updateLine();
         review({"sync"}, i18n("Sync"), i18n("Sync"));
     });
-    connect(undoLink, &QPushButton::clicked, this, &Window::undoDialog);
-    connect(uninstallLink, &QPushButton::clicked, this, &Window::uninstall);
+    connect(undoLink, &QLabel::linkActivated, this, &Window::undoDialog);
+    connect(uninstallLink, &QLabel::linkActivated, this, &Window::uninstall);
     connect(m_syncBox, &QCheckBox::clicked, this, &Window::enableFolder);
     reload();
 }
@@ -345,7 +352,8 @@ void Window::fillTree()
         it->setIcon(0, QIcon::fromTheme(c["icon"].toString()));
         it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable | Qt::ItemIsAutoTristate);
         for (const QJsonValue &fv : files) {
-            auto *child = new QTreeWidgetItem(it, {fv["label"].toString()});
+            const int n = fv["count"].toInt(1);
+            auto *child = new QTreeWidgetItem(it, {n > 1 ? i18np("%2 — %1 file", "%2 — %1 files", n, fv["label"].toString()) : fv["label"].toString()});
             child->setData(0, IdRole, fv["path"].toString());
             child->setToolTip(0, fv["label"].toString());
             child->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
@@ -354,6 +362,13 @@ void Window::fillTree()
         it->setExpanded(open.contains(id));
     }
     m_loading = false;
+}
+
+// a closing window waits for the last quiet save
+void Window::finishClosing()
+{
+    if (m_closing)
+        QTimer::singleShot(0, this, [this] { if (!m_cli->busy()) close(); });
 }
 
 void Window::flush()
@@ -388,7 +403,7 @@ void Window::saveSelection()
         if (!shown.contains(x.toString()))
             off << x;
     m_status["exclude"] = off;
-    m_cli->run({"config", "--exclude", json(off)}, this, [](const QJsonValue &) {}, [this](const QString &e) { message(e, true); reload(false); });
+    m_cli->run({"config", "--exclude", json(off)}, this, [this](const QJsonValue &) { finishClosing(); }, [this](const QString &e) { message(e, true); reload(false); }, false, true);
 }
 
 void Window::exportFile()

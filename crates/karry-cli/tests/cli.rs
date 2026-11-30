@@ -491,3 +491,31 @@ fn fix_command_applies_a_doctor_fix() {
     assert!(m.fails(&["fix", "dup:Nope", "x"]).len() > 3);
     assert!(m.fails(&["fix", id, "no-such-fix"]).len() > 3);
 }
+
+#[test]
+fn a_folder_of_files_is_one_row_and_one_exclusion_covers_it() {
+    let m = Mach::new("alpha", false);
+    let rows = |m: &Mach| {
+        let st = m.ok(&["status"]);
+        st["categories"].as_array().unwrap().iter().find(|c| c["id"] == "look").unwrap()["files"].as_array().unwrap().clone()
+    };
+    let walls = rows(&m).into_iter().find(|f| f["path"] == "data/wallpapers").expect("one row for the wallpapers folder");
+    assert_eq!((walls["count"].as_u64(), walls["label"].as_str()), (Some(40), Some("~/.local/share/wallpapers")));
+    assert!(rows(&m).iter().all(|f| !f["path"].as_str().unwrap().starts_with("data/wallpapers/")));
+    let st = m.ok(&["status"]);
+    assert!(st["categories"].as_array().unwrap().iter().flat_map(|c| c["files"].as_array().unwrap()).any(|f| f["path"] == "config/kwinrc" && f["count"] == 1));
+    let f = m.base.join("a.karry");
+    let names = |m: &Mach| {
+        let o = std::process::Command::new("tar").arg("tzf").arg(&f).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).to_string()
+    };
+    m.ok(&["export", f.to_str().unwrap()]);
+    assert!(names(&m).contains("wall1.jpg"));
+    m.ok(&["config", "--exclude", "[\"data/wallpapers\"]"]);
+    m.ok(&["export", f.to_str().unwrap()]);
+    let t = names(&m);
+    assert!(!t.contains("wall1.jpg") && !t.contains("wall40.jpg") && t.contains("kwinrc"));
+    m.ok(&["config", "--exclude", "[]"]);
+    m.ok(&["export", f.to_str().unwrap()]);
+    assert!(names(&m).contains("wall40.jpg"));
+}

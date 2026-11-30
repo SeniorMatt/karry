@@ -36,6 +36,7 @@ class ShotsTest : public QObject
 {
     Q_OBJECT
     QString dir, mode;
+    bool real = qEnvironmentVariableIsSet("KARRY_SHOT_REAL");
     void shot(QWidget *w, const QString &state)
     {
         QTest::qWait(500); // let animations finish
@@ -52,8 +53,10 @@ class ShotsTest : public QObject
     void run(bool dark)
     {
         mode = dark ? "dark" : "light";
-        QApplication::setPalette(breeze(dark));
-        QIcon::setThemeName(dark ? "breeze-dark" : "breeze");
+        if (!real) { // under a real Plasma session the platform theme already gives Breeze
+            QApplication::setPalette(breeze(dark));
+            QIcon::setThemeName(dark ? "breeze-dark" : "breeze");
+        }
         Env a("alpha", 6), b("beta", 6);
         a.use();
         a.write(".config/kwinrc", "[Windows]\nBorderSnapZone=30\nFocusPolicy=ClickToFocus\n");
@@ -63,10 +66,12 @@ class ShotsTest : public QObject
             Ui ui;
             ui.w->pick.save = [&](QWidget *, const QString &, const QString &) { return file; };
             QVERIFY(ui.ready());
+            shot(ui.w.get(), "main-collapsed");
             ui.top("Windows")->setExpanded(true);
             ui.top("Look")->setExpanded(true);
             ui.file("~/.config/kwinrc")->setCheckState(0, Qt::Unchecked);
             ui.file("~/.config/kwinrc")->setCheckState(0, Qt::Checked);
+            ui.file("~/.local/share/wallpapers — 40 files")->setCheckState(0, Qt::Unchecked);
             QTest::qWait(100);
             shot(ui.w.get(), "main-first-run");
             ui.click("export");
@@ -138,9 +143,12 @@ class ShotsTest : public QObject
         }
         {
             Ui ui(false);
-            ui.w->resize(ui.w->minimumSizeHint());
             ui.w->show();
             QTest::qWaitForWindowExposed(ui.w.get());
+            QVERIFY(ui.ready());
+            QTest::qWait(300);
+            ui.w->resize(ui.w->minimumSizeHint());
+            QTest::qWait(300);
             shot(ui.w.get(), "main-smallest");
         }
     }
@@ -158,7 +166,7 @@ private slots:
             QSKIP("KARRY_SHOTS is not set");
         QDir().mkpath(dir);
         const QString style = qEnvironmentVariable("KARRY_SHOT_STYLE", "breeze");
-        if (QStyleFactory::keys().contains(style, Qt::CaseInsensitive))
+        if (!real && QStyleFactory::keys().contains(style, Qt::CaseInsensitive))
             QApplication::setStyle(style);
     }
     void light() { run(false); }

@@ -5,7 +5,7 @@ use crate::plugins::MachineInfo;
 use crate::store::{Part, Store};
 use crate::{io, sha256, Ctx, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -240,6 +240,7 @@ pub struct CategoryStatus {
 pub struct FileGroup {
     pub path: String, // store path, what `exclude` holds
     pub label: String, // ~/.config/kwinrc
+    pub count: usize, // files below it (1 for a single file)
 }
 #[derive(Serialize, Clone, Debug)]
 pub struct Status {
@@ -273,9 +274,20 @@ pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
             *issues.entry("autostart").or_default() += 1;
         }
     }
+    // a directory entry of several plain files (wallpapers) is one row; otherwise one row per folder inside it (themes)
+    let base_of = |i: &Item| ctx.catalog.find(&i.store_path).filter(|e| e.kind == Kind::Dir).and_then(|e| e.paths.iter().filter_map(|p| ctx.roots.to_store(&ctx.roots.resolve(p))).find(|b| i.store_path.starts_with(&format!("{b}/"))));
+    let mut direct: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    let mut nested: BTreeSet<String> = BTreeSet::new();
+    for (b, i) in inv.items.iter().filter_map(|i| base_of(i).map(|b| (b, i))) {
+        if i.store_path[b.len() + 1..].contains('/') {
+            nested.insert(b);
+        } else {
+            direct.entry(b).or_default().insert(&i.store_path);
+        }
+    }
     let group = |i: &Item| -> String {
-        let base = ctx.catalog.find(&i.store_path).filter(|e| e.kind == Kind::Dir).and_then(|e| e.paths.iter().filter_map(|p| ctx.roots.to_store(&ctx.roots.resolve(p))).find(|b| i.store_path.starts_with(&format!("{b}/"))));
-        match base {
+        match base_of(i) {
+            Some(b) if !nested.contains(&b) && direct[&b].len() > 1 => b,
             Some(b) => format!("{b}/{}", i.store_path[b.len() + 1..].split('/').next().unwrap_or_default()),
             None => i.store_path.clone(),
         }
@@ -291,7 +303,7 @@ pub fn status(ctx: &Ctx, store: Option<&Store>) -> Result<Status> {
             changed: its.iter().filter(|i| known.get(&(i.store_path.clone(), i.scope as u8)) != Some(&i.sha256)).count(),
             issues: issues.get(c.id.as_str()).copied().unwrap_or(0),
             machine_only: !its.is_empty() && its.iter().all(|i| i.scope == Scope::Machine),
-            files: its.iter().map(|i| group(i)).collect::<BTreeSet<_>>().into_iter().map(|p| FileGroup { label: label(&p), path: p }).collect(),
+            files: its.iter().fold(BTreeMap::<String, BTreeSet<&str>>::new(), |mut m, i| { m.entry(group(i)).or_default().insert(&i.store_path); m }).into_iter().map(|(p, n)| FileGroup { label: label(&p), path: p, count: n.len() }).collect(),
             skipped: inv.skipped.iter().filter(|s| ctx.catalog.entries.iter().any(|e| e.category == c.id && e.scope == Scope::Secret && e.paths.contains(&s.path))).count(),
         }
     }).collect();

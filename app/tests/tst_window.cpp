@@ -179,6 +179,63 @@ private slots:
     }
 
     // ---- what to include
+    void categoriesStartCollapsed()
+    {
+        Env e;
+        e.use();
+        Ui ui;
+        QVERIFY(ui.ready());
+        for (int i = 0; i < ui.tree()->topLevelItemCount(); i++)
+            QVERIFY2(!ui.tree()->topLevelItem(i)->isExpanded(), qPrintable(ui.tree()->topLevelItem(i)->text(0)));
+    }
+    void aFolderOfFilesIsOneRowWithItsCount()
+    {
+        Env e;
+        e.use();
+        Ui ui;
+        QVERIFY(ui.ready());
+        auto *w = ui.file("~/.local/share/wallpapers — 40 files");
+        QVERIFY(w);
+        QCOMPARE(w->toolTip(0), QString("~/.local/share/wallpapers"));
+        QVERIFY(!ui.file("~/.local/share/wallpapers/wall1.jpg"));
+        QVERIFY(ui.file("~/.config/kwinrc")); // a single file stays a plain row
+    }
+    void untickingAFolderLeavesAllItsFilesOutAndRetickPutsThemBack()
+    {
+        Env e;
+        e.use();
+        const QString out = e.p("out.karry");
+        Ui ui;
+        wire(ui, out);
+        QVERIFY(ui.ready());
+        ui.file("~/.local/share/wallpapers — 40 files")->setCheckState(0, Qt::Unchecked);
+        ui.click("export"); // before the save timer: export flushes it
+        QVERIFY(ui.settle());
+        QStringList l = archive(out);
+        QVERIFY(l.filter(".jpg").isEmpty() && !l.filter("kdeglobals").isEmpty());
+        QVERIFY(e.read(".config/karry/karry.toml").contains("data/wallpapers"));
+        ui.file("~/.local/share/wallpapers — 40 files")->setCheckState(0, Qt::Checked);
+        ui.click("export");
+        QVERIFY(ui.settle());
+        QCOMPARE(archive(out).filter(".jpg").size(), 40);
+        QVERIFY(e.read(".config/karry/karry.toml").contains("exclude = []"));
+    }
+    void tickingNeverGreysOutTheWindow()
+    {
+        Env e;
+        e.use();
+        e.script("slow", "sleep 1\nexec '" KARRY_CLI_BIN "' \"$@\"\n");
+        Ui ui;
+        QVERIFY(ui.ready());
+        qputenv("KARRY_CLI", (e.bin + "/slow").toUtf8());
+        ui.file("~/.config/kwinrc")->setCheckState(0, Qt::Unchecked);
+        QVERIFY(waitFor([&] { return ui.cli->busy(); })); // the save is running
+        for (auto *c : ui.controls())
+            QVERIFY2(c->isEnabled(), qPrintable(c->objectName()));
+        QVERIFY(ui.button("export")->isEnabled() && ui.button("import")->isEnabled());
+        QVERIFY(ui.settle());
+        QVERIFY(e.read(".config/karry/karry.toml").contains("windows")); // the only file of its category
+    }
     void untickKeepsAFileOutOfTheExport()
     {
         Env e;
@@ -405,7 +462,7 @@ private slots:
             if (QString(b) == "undoLink")
                 pressInDialog("Cancel");
             for (int i = 0; i < 5; i++)
-                QTest::mouseClick(ui.button(b), Qt::LeftButton);
+                ui.click(b);
             QVERIFY(ui.settle());
         }
         QCOMPARE(e.calls("snapshots"), 1);
@@ -1068,8 +1125,10 @@ private slots:
         QVERIFY(ui.ready());
         QVERIFY(ui.button("export")->isDefault());
         QVERIFY(!ui.button("import")->isDefault());
-        for (const char *n : {"undoLink", "uninstallLink"})
-            QVERIFY(ui.button(n)->focusPolicy() != Qt::NoFocus);
+        for (const char *n : {"undoLink", "uninstallLink"}) {
+            QVERIFY(ui.at<QLabel>(n)->focusPolicy() != Qt::NoFocus);
+            QVERIFY(ui.at<QLabel>(n)->text().contains("<a href"));
+        }
         QVERIFY(ui.button("export")->icon().isNull() == false || QIcon::fromTheme("document-export").isNull());
     }
     void windowHasNoHorizontalScrollAtItsMinimumWidth()
