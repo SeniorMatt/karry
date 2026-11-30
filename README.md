@@ -30,15 +30,14 @@ cmake -B build -G Ninja && cmake --build build
 
 ## Usage
 
-Open Karry, tick what to keep and press Back up (backups go to `~/Karry`, no account needed). Restore asks first and can undo.
-To sync with other computers, switch on Sync and point the folder at one that Syncthing or Nextcloud already syncs, or use a git repo.
-Export your whole setup to a single `.karry` file from the arrow on Back up, and restore it anywhere from Restore….
+Tick what to include, press Export…, and open the file on another machine with Import…. Import asks first and can be undone.
+To keep several computers in sync, switch on "Keep in sync with a folder" and point it at one that Syncthing or Nextcloud already syncs, or use a git repo.
 
 From a terminal:
 
 ```sh
-karry-cli backup ~/karry-backup
-karry-cli restore ~/karry-backup --dry-run
+karry-cli export setup.karry
+karry-cli restore setup.karry --dry-run
 karry-cli sync
 karry-cli undo
 ```

@@ -16,14 +16,28 @@ jobs:
         with:
           ref: ${{ inputs.ref || github.ref }}
       - run: cargo test --workspace
+      - run: cargo test --release -p karry-cli --test perf -- --nocapture
       - run: cargo build --release -p karry-cli
-      - run: cmake -B build -G Ninja && cmake --build build
+      - run: cmake -B build -G Ninja -DKARRY_TESTS=OFF && cmake --build build
       - uses: actions/upload-artifact@v4
         with:
           name: karry
           path: |
             build/app/karry
             target/release/karry-cli
+  gui:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git rust cmake ninja qt6-base ki18n kcoreaddons kwidgetsaddons
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - run: cargo build --release -p karry-cli
+      - run: cmake -B build-san -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKARRY_SANITIZE=ON -DKARRY_CLI_BIN=$PWD/target/release/karry-cli && cmake --build build-san
+      - run: ctest --test-dir build-san --output-on-failure
+        env:
+          QT_QPA_PLATFORM: offscreen
   appimage:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
