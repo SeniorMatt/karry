@@ -835,14 +835,15 @@ private slots:
         Ui ub;
         QVERIFY(ub.ready());
         // the dialog may open (shortcut problems are shown), but it must be answerable and the change must land
-        int dialogs = 0;
+        auto dialogs = std::make_shared<int>(0);
         auto answerIfAsked = [&] {
             auto *t = new QTimer;
-            QObject::connect(t, &QTimer::timeout, [&dialogs, t, &ub] {
+            QPointer<Cli> cli = ub.cli;
+            QObject::connect(t, &QTimer::timeout, [dialogs, t, cli] {
                 if (QWidget *m = QApplication::activeModalWidget()) {
-                    dialogs++;
+                    ++*dialogs;
                     buttonText(m, "Sync")->click();
-                } else if (ub.idle()) {
+                } else if (!cli || !cli->busy()) {
                     t->deleteLater();
                 }
             });
@@ -854,11 +855,11 @@ private slots:
         QCOMPARE(ub.bar(), QString("Synced."));
         QVERIFY(p.b.read(".config/kglobalshortcutsrc").contains("KWin Window Manager"));
         // the next sync has nothing left to do: no incoming line, no dialog
-        dialogs = 0;
+        *dialogs = 0;
         answerIfAsked();
         ub.click("syncNow");
         QVERIFY(ub.settle());
-        QCOMPARE(dialogs, 0);
+        QCOMPARE(*dialogs, 0);
         QVERIFY(!ub.line().contains("change from"));
     }
 
