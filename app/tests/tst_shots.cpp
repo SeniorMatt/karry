@@ -90,9 +90,6 @@ class ShotsTest : public QObject
             QTest::qWait(300);
             shot(ui.at<QPushButton>("change")->menu(), "menu-change");
             ui.at<QPushButton>("change")->menu()->close();
-            shotModal("dialog-uninstall");
-            ui.click("uninstallLink");
-            QVERIFY(ui.settle());
             shotModal("dialog-undo-empty");
             ui.click("undoLink");
             QVERIFY(ui.settle());

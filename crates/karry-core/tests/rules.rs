@@ -182,7 +182,7 @@ fn strategies_run_the_right_commands() {
     let kw = t.cfg("kwinrc").display().to_string();
     assert!(calls.contains(&format!("kwriteconfig6 --file {kw} --group Windows --key BorderSnapZone 10")));
     assert_eq!(t.read("kdeglobals"), "[General]\nColorScheme=Old\n", "kwrite file must not be overwritten");
-    assert!(calls.contains(&"qdbus6 org.kde.KWin /KWin reconfigure".to_string()));
+    assert!(calls.contains(&"dbus-send --session --dest=org.kde.KWin --type=method_call /KWin org.kde.KWin.reconfigure".to_string()));
     // logout: staged, target untouched, login script written
     assert_eq!(t.read("kglobalshortcutsrc"), "[kwin]\nOverview=Meta+X,Meta+W,Overview\n");
     assert!(r.plan.needs_logout);
@@ -503,4 +503,98 @@ fn detecting_the_machine_starts_no_program() {
     let m = ctx.machine();
     assert!(!m.id.is_empty());
     assert!(rec.calls().is_empty(), "{:?}", rec.calls());
+}
+
+// ---- live theme reload
+fn theme_source(dir: &Path, out: &Path) -> Store {
+    let w = World::new(dir, "aaaa-source-machine", false);
+    w.put("kdeglobals", "[General]\nColorScheme=BreezeDark\n[Icons]\nTheme=breeze-dark\n");
+    w.put("plasmarc", "[Theme]\nname=breeze-dark\n");
+    w.put("kcminputrc", "[Mouse]\ncursorTheme=breeze_cursors\n");
+    let s = Store::create(out).unwrap();
+    store::backup(&w.ctx, &s, None, false).unwrap();
+    s
+}
+fn lines(t: &World) -> Vec<String> {
+    t.rec.calls().iter().map(Cmd::line).collect()
+}
+
+#[test]
+fn theme_change_applies_live_with_kdes_own_tools() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = theme_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", true);
+    t.put("kdeglobals", "[General]\nColorScheme=Old\n[Icons]\nTheme=old\n");
+    t.put("plasmarc", "[Theme]\nname=old\n");
+    t.put("kcminputrc", "[Mouse]\ncursorTheme=old\n");
+    let r = apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    let calls = lines(&t);
+    for want in ["plasma-apply-colorscheme BreezeDark", "/usr/lib/plasma-changeicons breeze-dark", "plasma-apply-desktoptheme breeze-dark", "plasma-apply-cursortheme breeze_cursors"] {
+        assert_eq!(calls.iter().filter(|c| *c == want).count(), 1, "{want} in {calls:?}");
+    }
+    assert!(!calls.iter().any(|c| c.contains("lookandfeel") || c.contains("libexec")), "{calls:?}");
+    assert!(calls.contains(&"dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0".to_string()), "{calls:?}");
+    assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    assert!(!r.plan.needs_logout, "themes need no logout");
+}
+
+#[test]
+fn colour_scheme_already_set_is_forced_by_switching_away_and_back() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = theme_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", true);
+    t.put("kdeglobals", "[General]\nColorScheme=Old\n");
+    t.rec.respond("plasma-apply-colorscheme BreezeDark", 0, "The color scheme BreezeDark is already set\n");
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    let calls: Vec<String> = lines(&t).into_iter().filter(|c| c.starts_with("plasma-apply-colorscheme")).collect();
+    assert_eq!(calls, ["plasma-apply-colorscheme BreezeDark", "plasma-apply-colorscheme Old", "plasma-apply-colorscheme BreezeDark"]);
+}
+
+#[test]
+fn nothing_changed_in_the_theme_runs_no_theme_tool() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = theme_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", true);
+    t.put("kdeglobals", "[General]\nColorScheme=BreezeDark\n[Icons]\nTheme=breeze-dark\n");
+    t.put("plasmarc", "[Theme]\nname=breeze-dark\n");
+    t.put("kcminputrc", "[Mouse]\ncursorTheme=breeze_cursors\n");
+    t.put("kwinrc", "[Windows]\nBorderSnapZone=5\n");
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    assert!(!lines(&t).iter().any(|c| c.contains("plasma-apply") || c.contains("plasma-changeicons")), "{:?}", lines(&t));
+}
+
+#[test]
+fn plasma_not_running_runs_nothing() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = theme_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", false);
+    t.put("kdeglobals", "[General]\nColorScheme=Old\n");
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    assert!(t.read("kdeglobals").contains("ColorScheme=BreezeDark"));
+    assert!(lines(&t).is_empty(), "{:?}", lines(&t));
+}
+
+#[test]
+fn missing_reload_tool_is_skipped_and_failing_one_is_a_warning() {
+    struct Fake(i32);
+    impl karry_core::Runner for Fake {
+        fn run(&self, cmd: &Cmd) -> std::io::Result<karry_core::Output> {
+            match cmd.program.as_str() {
+                "plasma-apply-colorscheme" if self.0 == 0 => Err(std::io::ErrorKind::NotFound.into()),
+                "plasma-apply-colorscheme" => Ok(karry_core::Output { code: self.0, ..Default::default() }),
+                _ => Ok(Default::default()),
+            }
+        }
+    }
+    let (a, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = theme_source(a.path(), out.path());
+    for (code, warned) in [(0, false), (1, true)] {
+        let b = tempfile::tempdir().unwrap();
+        let t = World::new(b.path(), "bbbb", true);
+        t.put("kdeglobals", "[General]\nColorScheme=Old\n");
+        let ctx = t.ctx.clone().with_runner(Arc::new(Fake(code)), Some(true));
+        let r = apply::apply(&ctx, &store::load(&ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+        assert_eq!(r.warnings.iter().any(|w| w.contains("plasma-apply-colorscheme")), warned, "{:?}", r.warnings);
+        assert_eq!(r.warnings.len(), warned as usize, "{:?}", r.warnings);
+    }
 }

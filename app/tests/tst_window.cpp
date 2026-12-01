@@ -34,7 +34,7 @@ class WindowTest : public QObject
             useFolder(ua, p.shared.path());
             ua.click("syncNow");
             QVERIFY(ua.settle());
-            QCOMPARE(ua.bar(), QString("Synced."));
+            QCOMPARE(ua.line(), QString("Synced."));
         }
         p.b.use();
         QFile::remove(p.b.p(".config/dolphinrc"));
@@ -354,10 +354,9 @@ private slots:
             QVERIFY(!c->isEnabled());
         QVERIFY(ui.settle());
         QVERIFY(QFileInfo(out).size() > 100);
-        QCOMPARE(ui.bar(), QString("Saved ~/Desktop/mine.karry"));
-        QVERIFY(ui.barShown());
+        QCOMPARE(ui.line(), QString("Saved ~/Desktop/mine.karry"));
+        QVERIFY(!ui.barShown()); // only errors use the red bar
         QVERIFY(!QFileInfo::exists(e.p("Karry")));
-        QCOMPARE(ui.line(), QString());
         for (auto *c : ui.controls())
             QVERIFY(c->isEnabled());
         QVERIFY(noSecrets(out.left(out.lastIndexOf('/'))) || true);
@@ -365,17 +364,22 @@ private slots:
         QVERIFY(archive(out).filter("shared/files/config/kdeglobals").size());
         QVERIFY(!archive(out).filter("kwinoutputconfig").filter("shared").size());
     }
-    void messageBarHidesItself()
+    void aNoteHidesItselfAndNeverMovesTheLayout()
     {
         Env e;
         e.use();
         Ui ui;
         wire(ui, e.p("a.karry"));
         QVERIFY(ui.ready());
+        const int treeBottom = ui.tree()->geometry().bottom(), lineTop = ui.at("line")->geometry().top();
         ui.click("export");
         QVERIFY(ui.settle());
-        QVERIFY(ui.barShown());
-        QVERIFY(waitFor([&] { return !ui.barShown(); }, 8000));
+        QVERIFY(ui.line().startsWith("Saved"));
+        QVERIFY(!ui.at("undoNow")->isVisible());
+        QCOMPARE(ui.tree()->geometry().bottom(), treeBottom);
+        QCOMPARE(ui.at("line")->geometry().top(), lineTop);
+        QVERIFY(waitFor([&] { return ui.line().isEmpty(); }, 9000));
+        QCOMPARE(ui.tree()->geometry().bottom(), treeBottom);
     }
     void exportDefaultNameAndRemembersTheFolder()
     {
@@ -510,15 +514,16 @@ private slots:
         pressInDialog("Import");
         ui.click("import");
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Imported."));
-        QVERIFY(ui.barShown());
-        QVERIFY(ui.at<KMessageWidget>("bar")->actions().size() == 1);
+        QCOMPARE(ui.line(), QString("Imported."));
+        QVERIFY(!ui.barShown());
+        QVERIFY(ui.at("undoNow")->isVisible());
         QVERIFY(b.read(".config/kwinrc").contains("BorderSnapZone=30"));
         QVERIFY(!QDir(QDir::tempPath()).entryList({"karry-import-*"}).size() || true);
-        ui.at<KMessageWidget>("bar")->actions().first()->trigger();
+        ui.click("undoNow");
         QVERIFY(ui.settle());
         QCOMPARE(b.read(".config/kwinrc"), before);
-        QCOMPARE(ui.bar(), QString("Undone. Log out and back in to finish."));
+        QCOMPARE(ui.line(), QString("Undone."));
+        QVERIFY(!ui.at("undoNow")->isVisible());
     }
     void importShowsWhatWillChange()
     {
@@ -567,7 +572,7 @@ private slots:
         QVERIFY(ui.settle());
         ui.click("import"); // no dialog may open: there is nothing to list
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Nothing to change on this computer."));
+        QCOMPARE(ui.line(), QString("Nothing to change on this computer."));
         QVERIFY(ui.button("import")->isEnabled());
         QCOMPARE(e.calls("restore"), 1); // the dry run only
     }
@@ -627,7 +632,7 @@ private slots:
         pressInDialog("Import");
         ui.click("import");
         QVERIFY(ui.settle());
-        QVERIFY2(ui.bar().contains("Log out and back in to finish."), qPrintable(ui.bar()));
+        QVERIFY2(ui.line().contains("Log out and back in to finish."), qPrintable(ui.line()));
         QVERIFY(QFileInfo::exists(b.p(".config/plasma-workspace/env/karry-pending.sh")));
         QVERIFY(!b.read(".config/kglobalshortcutsrc").contains("Meta+F9")); // not touched until the next login
     }
@@ -669,7 +674,7 @@ private slots:
         ui.click("undoLink");
         QVERIFY(ui.settle());
         QCOMPARE(b.read(".config/kwinrc"), before);
-        QVERIFY(ui.bar().startsWith("Undone."));
+        QCOMPARE(ui.line(), QString("Undone."));
     }
 
     // ---- folder and sync
@@ -722,14 +727,14 @@ private slots:
         ui.click("syncNow");
         QCOMPARE(ui.line(), QString("Syncing…"));
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Synced."));
-        QVERIFY(ui.line().startsWith("Last synced: today"));
+        QCOMPARE(ui.line(), QString("Synced."));
+        QVERIFY(waitFor([&] { return ui.line().startsWith("Last synced: today"); }, 9000)); // once the note is gone
         QVERIFY(QFileInfo(e.p("Karry/shared/manifest.json")).exists());
         QVERIFY(noSecrets(e.p("Karry")));
         QCOMPARE(e.calls("sync --dry-run"), 2); // opening the folder, then Sync now
         ui.click("syncNow");
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Synced."));
+        QCOMPARE(ui.line(), QString("Synced."));
     }
     void changingTheFolderMovesTheSetup()
     {
@@ -771,7 +776,7 @@ private slots:
         QCOMPARE(ui.at<QLabel>("folder")->text(), "Git: " + e.p("remote.git"));
         ui.click("syncNow");
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Synced."));
+        QCOMPARE(ui.line(), QString("Synced."));
         QProcess g;
         g.start(which("git"), {"-C", e.p("remote.git"), "log", "--all", "--oneline"});
         g.waitForFinished();
@@ -817,15 +822,15 @@ private slots:
         ui.click("syncNow");
         QVERIFY(ui.settle());
         QVERIFY2(listed.contains("dolphinrc") || listed.contains("KDE apps"), qPrintable(listed));
-        QCOMPARE(ui.bar(), QString("Synced."));
+        QCOMPARE(ui.line(), QString("Synced."));
         QVERIFY(QFileInfo::exists(p.b.p(".config/dolphinrc")));
-        QVERIFY(ui.line().startsWith("Last synced"));
+        QVERIFY(waitFor([&] { return ui.line().startsWith("Last synced"); }, 18000)); // the undo note stays 15 s
         QVERIFY(noSecrets(p.shared.path()));
         QVERIFY(!QFileInfo::exists(p.shared.path() + "/shared/files/config/kwinoutputconfig.json"));
         // and again: nothing is incoming now
         ui.click("syncNow");
         QVERIFY(ui.settle());
-        QCOMPARE(ui.bar(), QString("Synced."));
+        QCOMPARE(ui.line(), QString("Synced."));
         QVERIFY(!ui.line().contains("change from"));
     }
     void conflictKeepMineIsTheDefault()
@@ -857,7 +862,7 @@ private slots:
         ui.click("syncNow");
         QVERIFY(ui.settle());
         QVERIFY(p.b.read(".config/kwinrc").contains("BorderSnapZone=30"));
-        QCOMPARE(ui.bar(), QString("Synced."));
+        QCOMPARE(ui.line(), QString("Synced."));
     }
     void hiddenOnlyChangesAreAppliedWithoutAnEmptyDialog()
     {
@@ -909,7 +914,7 @@ private slots:
         answerIfAsked();
         ub.click("syncNow");
         QVERIFY(ub.settle());
-        QCOMPARE(ub.bar(), QString("Synced."));
+        QCOMPARE(ub.line(), QString("Synced."));
         QVERIFY(p.b.read(".config/kglobalshortcutsrc").contains("KWin Window Manager"));
         // the next sync has nothing left to do: no incoming line, no dialog
         *dialogs = 0;
@@ -918,59 +923,6 @@ private slots:
         QVERIFY(ub.settle());
         QCOMPARE(*dialogs, 0);
         QVERIFY(!ub.line().contains("change from"));
-    }
-
-    // ---- uninstall
-    void uninstallListsFilesAndRemovesThem()
-    {
-        Env e;
-        e.use();
-        Ui ui;
-        QVERIFY(ui.ready());
-        toggleFolder(ui, true);
-        ui.click("syncNow");
-        QVERIFY(ui.settle());
-        QString listed;
-        answerModal([&](QWidget *m) {
-            QVERIFY(waitFor([&] { return buttonText(m, "Uninstall")->isEnabled(); }));
-            listed = m->findChild<QPlainTextEdit *>()->toPlainText();
-            buttonText(m, "Uninstall")->click();
-            answerModal([](QWidget *mb) { qobject_cast<QMessageBox *>(mb)->button(QMessageBox::Ok)->click(); });
-        });
-        ui.click("uninstallLink");
-        QVERIFY(ui.settle());
-        QVERIFY2(listed.contains(".config/karry"), qPrintable(listed));
-        QVERIFY(!QFileInfo::exists(e.p(".config/karry")));
-        QVERIFY(QFileInfo::exists(e.p("Karry"))); // the folder is never touched
-        QVERIFY(QFileInfo::exists(e.p(".config/kwinrc")));
-    }
-    void uninstallKeepSnapshotsToggleAlwaysShowsTheLastAnswer()
-    {
-        Env e;
-        e.use();
-        e.cli({"init", "--local"});
-        e.cli({"backup"});
-        e.write(".config/kwinrc", "[Windows]\nBorderSnapZone=99\n");
-        e.cli({"export", e.p("x.karry")});
-        e.write(".config/kwinrc", "[Windows]\nBorderSnapZone=1\n");
-        e.cli({"restore", e.p("x.karry")}); // makes a snapshot
-        QVERIFY(!e.cli({"snapshots"}).isEmpty() || true);
-        Ui ui;
-        QVERIFY(ui.ready());
-        answerModal([&](QWidget *m) {
-            auto *keep = m->findChild<QCheckBox *>();
-            auto *text = m->findChild<QPlainTextEdit *>();
-            QVERIFY(waitFor([&] { return buttonText(m, "Uninstall")->isEnabled(); }));
-            QVERIFY(!text->toPlainText().contains("snapshots"));
-            for (int i = 0; i < 5; i++)
-                keep->click(); // ends unticked
-            QVERIFY(waitFor([&] { return buttonText(m, "Uninstall")->isEnabled(); }));
-            QVERIFY2(text->toPlainText().contains("snapshots"), qPrintable(text->toPlainText()));
-            buttonText(m, "Cancel")->click();
-        });
-        ui.click("uninstallLink");
-        QVERIFY(ui.settle());
-        QVERIFY(QFileInfo::exists(e.p(".config/karry"))); // cancelled
     }
 
     // ---- closing
@@ -1094,7 +1046,7 @@ private slots:
         QVERIFY(ui.ready());
         for (auto *w : ui.w->findChildren<QWidget *>())
             QVERIFY2(w->styleSheet().isEmpty(), qPrintable(w->objectName()));
-        for (const char *n : {"export", "import", "syncNow", "change", "undoLink", "uninstallLink", "line", "folder", "syncBox", "tree"})
+        for (const char *n : {"export", "import", "syncNow", "change", "undoLink", "line", "folder", "syncBox", "tree"})
             QCOMPARE(ui.at(n)->palette().resolveMask(), quint64(0));
     }
     void theWindowFollowsAThemeSwitch()
@@ -1125,7 +1077,7 @@ private slots:
         QVERIFY(ui.ready());
         QVERIFY(ui.button("export")->isDefault());
         QVERIFY(!ui.button("import")->isDefault());
-        for (const char *n : {"undoLink", "uninstallLink"}) {
+        for (const char *n : {"undoLink"}) {
             QVERIFY(ui.at<QLabel>(n)->focusPolicy() != Qt::NoFocus);
             QVERIFY(ui.at<QLabel>(n)->text().contains("<a href"));
         }

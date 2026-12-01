@@ -5,7 +5,7 @@ use crate::plugins;
 use crate::scan::{self, kconfig_parts};
 use crate::shortcuts::{self, ShortcutIssue};
 use crate::store::{pending_dir, snapshot_create, Incoming, Snapshot};
-use crate::{atomic_write, io, sha256, Cmd, Ctx, Result};
+use crate::{atomic_write, io, sha256, Cmd, Ctx, Output, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -231,13 +231,65 @@ pub fn execute(ctx: &Ctx, plan: &Plan, inc: &Incoming) -> Result<Vec<String>> {
         let mut names: Vec<&str> = plan.changes.iter().filter(|c| c.is_file_op() && c.apply != Apply::Logout).flat_map(|c| c.reload.iter().map(|s| s.as_str())).collect();
         names.sort();
         names.dedup();
+        apply_theme(ctx, plan, &mut warns);
         for n in names.into_iter().filter(|n| !(restart_shell && *n == "plasmashell")) {
             for line in ctx.catalog.reload.get(n).into_iter().flatten() {
-                run(&mut warns, Cmd::parse(line));
+                live(ctx, &mut warns, Cmd::parse(line));
             }
         }
     }
     Ok(warns)
+}
+
+/// Run a reload tool. One that is not installed is skipped; one that fails becomes a warning.
+fn live(ctx: &Ctx, warns: &mut Vec<String>, cmd: Cmd) -> Option<Output> {
+    let o = ctx.runner.run(&cmd).ok()?;
+    if o.code != 0 && !o.said("already") {
+        warns.push(format!("command failed: {}", cmd.line()));
+    }
+    Some(o)
+}
+
+/// A theme setting only takes effect live through KDE's own tools, so call them for what this plan changed.
+/// Never plasma-apply-lookandfeel: it would overwrite panels and layout.
+fn apply_theme(ctx: &Ctx, plan: &Plan, warns: &mut Vec<String>) {
+    // (new value, old value) of a key this plan sets
+    let value = |sp: &str, group: &str, key: &str| {
+        let set = plan.changes.iter().filter(|c| c.store_path == sp).find_map(|c| match &c.what {
+            What::SetKey { group: g, key: k, value, old } if group_path(g) == [group] && k == key => Some((kconfig::unescape(value), old.clone())),
+            _ => None,
+        });
+        // a file written whole has no key changes: read it back
+        set.or_else(|| {
+            plan.changes.iter().any(|c| c.store_path == sp && matches!(c.what, What::WriteFile { .. })).then(|| {
+                let text = std::fs::read_to_string(ctx.roots.abs(sp).ok()?).ok()?;
+                Some((kconfig::unescape(&KConfig::parse(&text).ok()?.get(&format!("[{group}]"), key)?), None))
+            })?
+        })
+    };
+    if let Some((name, old)) = value("config/kdeglobals", "General", "ColorScheme") {
+        let o = live(ctx, warns, Cmd::new("plasma-apply-colorscheme", &[&name]));
+        if o.is_some_and(|o| o.said("already")) {
+            // the file already holds the new name, so the tool does nothing: switch away and back
+            let other = old.filter(|o| *o != name).unwrap_or_else(|| if name == "BreezeLight" { "BreezeDark" } else { "BreezeLight" }.into());
+            live(ctx, warns, Cmd::new("plasma-apply-colorscheme", &[&other]));
+            live(ctx, warns, Cmd::new("plasma-apply-colorscheme", &[&name]));
+        }
+    }
+    if let Some((theme, _)) = value("config/kdeglobals", "Icons", "Theme") {
+        // lives in /usr/lib on Arch, /usr/libexec elsewhere
+        for dir in ["/usr/lib", "/usr/libexec"] {
+            if live(ctx, warns, Cmd::new(&format!("{dir}/plasma-changeicons"), &[&theme])).is_some() {
+                break;
+            }
+        }
+    }
+    if let Some((name, _)) = value("config/plasmarc", "Theme", "name") {
+        live(ctx, warns, Cmd::new("plasma-apply-desktoptheme", &[&name]));
+    }
+    if let Some((name, _)) = value("config/kcminputrc", "Mouse", "cursorTheme") {
+        live(ctx, warns, Cmd::new("plasma-apply-cursortheme", &[&name]));
+    }
 }
 
 /// Put one catalogued file onto this machine through the normal snapshot + strategy path.

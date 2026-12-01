@@ -446,9 +446,9 @@ ignore = ['^gtkrc', '^\.', 'mimeapps', 'user-dirs', 'pulse', 'session', 'kdedefa
 [reload]
 kglobalsettings = ["dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:0 int32:0",
                    "dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:2 int32:0"]
-kwin = ["qdbus6 org.kde.KWin /KWin reconfigure"]
+kwin = ["dbus-send --session --dest=org.kde.KWin --type=method_call /KWin org.kde.KWin.reconfigure"]
 kcminit = ["kcminit6 kcm_mouse kcm_touchpad kcm_keyboard"]
-powerdevil = ["qdbus6 org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement refreshStatus"]
+powerdevil = ["dbus-send --session --dest=org.kde.Solid.PowerManagement --type=method_call /org/kde/Solid/PowerManagement org.kde.Solid.PowerManagement.refreshStatus"]
 plasmashell = ["systemctl --user restart plasma-plasmashell.service"]
 kglobalaccel = []
 fc-cache = ["fc-cache -f"]

@@ -1,16 +1,17 @@
 #pragma once
 #include "cli.h"
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QTimer>
 #include <functional>
 
 class KMessageWidget;
-class QAction;
 class QCheckBox;
 class QLabel;
 class QPushButton;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 class Window : public QMainWindow
 {
@@ -28,6 +29,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *e) override;
+    bool eventFilter(QObject *o, QEvent *e) override;
 
 private:
     void reload(bool checkIncoming = true);
@@ -36,6 +38,7 @@ private:
     void flush();
     void finishClosing();
     void saveSelection();
+    QJsonArray selection() const;
     void updateLine();
     void setBusy(bool busy);
     void message(const QString &text, bool error, const QString &undoId = {});
@@ -44,23 +47,23 @@ private:
     void review(const QStringList &args, const QString &title, const QString &action);
     void applied(const QJsonObject &report);
     void undoDialog();
-    void uninstall();
+    void undo(const QString &id);
     void enableFolder(bool on);
     QString lastSynced() const;
 
     Cli *m_cli;
     KMessageWidget *m_bar;
-    QTimer m_barTimer, m_saveTimer;
-    QAction *m_undo;
-    QString m_undoId, m_work, m_last, m_lastDir;
+    QTimer m_noteTimer, m_saveTimer;
+    QString m_note, m_undoId, m_work, m_last, m_lastDir;
     QTreeWidget *m_tree;
-    QLabel *m_line, *m_folder;
+    QLabel *m_line, *m_folder, *m_undoNow;
+    QTreeWidgetItem *m_pressed = nullptr;
     QCheckBox *m_syncBox;
     QWidget *m_folderRow;
     QList<QWidget *> m_controls;
     QPushButton *m_export;
     QJsonObject m_info, m_status, m_cats;
-    int m_gen = 0, m_incoming = 0;
+    int m_gen = 0, m_incoming = 0, m_edits = 0, m_saves = 0;
     QString m_incomingFrom;
     bool m_loading = false, m_closing = false;
 };

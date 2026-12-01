@@ -178,7 +178,7 @@ struct Ui
         return nullptr;
     }
     // every control the busy state is meant to switch off
-    QList<QWidget *> controls() const { return {tree(), at("syncBox"), at("folderRow"), at("undoLink"), at("uninstallLink"), at("import"), at("export")}; }
+    QList<QWidget *> controls() const { return {tree(), at("syncBox"), at("folderRow"), at("undoLink"), at("import"), at("export")}; }
 };
 
 // Answer the next modal dialog (file question, confirmation, message box) from outside its event loop.

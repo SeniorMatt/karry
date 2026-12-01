@@ -2,7 +2,6 @@
 #include "confirm.h"
 #include <KLocalizedString>
 #include <KMessageWidget>
-#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -11,15 +10,13 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFontDatabase>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
-#include <QPlainTextEdit>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QSettings>
 #include <QStyle>
@@ -77,10 +74,15 @@ Window::Window()
     m_bar = new KMessageWidget;
     m_bar->setCloseButtonVisible(true);
     m_bar->setFocusPolicy(Qt::NoFocus);
+    m_bar->setWordWrap(true);
+    m_bar->setMessageType(KMessageWidget::Error); // the bar is for errors only
     m_bar->hide();
-    m_barTimer.setSingleShot(true);
-    connect(&m_barTimer, &QTimer::timeout, m_bar, &KMessageWidget::animatedHide);
-    m_undo = new QAction(QIcon::fromTheme("edit-undo"), i18n("Undo"), this);
+    m_noteTimer.setSingleShot(true);
+    connect(&m_noteTimer, &QTimer::timeout, this, [this] {
+        m_note.clear();
+        m_undoId.clear();
+        updateLine();
+    });
 
     auto *heading = new QLabel(i18n("Choose what to include"));
     QFont hf = heading->font();
@@ -113,6 +115,7 @@ Window::Window()
     change->setMenu(changeMenu);
     auto *syncNow = new QPushButton(QIcon::fromTheme("view-refresh"), i18n("Sync now"));
     m_folderRow = new QWidget;
+    m_folderRow->hide(); // shown once info says a folder is set up
     auto *fr = new QHBoxLayout(m_folderRow);
     fr->setContentsMargins(0, 0, 0, 0);
     fr->addWidget(m_folder, 1);
@@ -123,8 +126,10 @@ Window::Window()
     m_line->setForegroundRole(QPalette::PlaceholderText);
     m_line->setWordWrap(true);
     m_line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_line->setMinimumHeight(fontMetrics().height()); // a message appearing never moves what is below
+    m_undoNow = link(i18n("Undo"));
+    m_undoNow->hide();
     auto *undoLink = link(i18n("Undo older changes…"));
-    auto *uninstallLink = link(i18n("Uninstall Karry…"));
 
     auto *import = new QPushButton(QIcon::fromTheme("document-import"), i18n("Import…"));
     m_export = new QPushButton(QIcon::fromTheme("document-export"), i18n("Export…"));
@@ -134,7 +139,7 @@ Window::Window()
     box->addButton(m_export, QDialogButtonBox::ActionRole);
 
     const QList<QPair<QObject *, const char *>> names = {{m_tree, "tree"}, {m_syncBox, "syncBox"}, {m_folderRow, "folderRow"}, {m_folder, "folder"}, {m_line, "line"}, {m_bar, "bar"},
-        {m_export, "export"}, {import, "import"}, {syncNow, "syncNow"}, {change, "change"}, {undoLink, "undoLink"}, {uninstallLink, "uninstallLink"}};
+        {m_export, "export"}, {import, "import"}, {syncNow, "syncNow"}, {change, "change"}, {undoLink, "undoLink"}, {m_undoNow, "undoNow"}};
     for (const auto &n : names)
         n.first->setObjectName(n.second); // tests find widgets by these
     auto *central = new QWidget;
@@ -149,33 +154,24 @@ Window::Window()
     v->addWidget(m_folderRow);
     auto *status = new QHBoxLayout;
     status->addWidget(m_line, 1);
+    status->addWidget(m_undoNow);
     status->addWidget(undoLink);
-    status->addWidget(uninstallLink);
     v->addLayout(status);
     v->addWidget(box);
     setCentralWidget(central);
-    m_controls = {m_tree, m_syncBox, m_folderRow, undoLink, uninstallLink, import, m_export};
+    m_controls = {m_tree, m_syncBox, m_folderRow, undoLink, import, m_export};
 
     connect(m_cli, &Cli::failed, this, [this](const QString &e) { message(e, true); });
     connect(m_cli, &Cli::busyChanged, this, [this](bool busy) { setBusy(busy); });
     connect(m_tree, &QTreeWidget::itemChanged, this, [this] {
-        if (!m_loading)
+        if (!m_loading) {
+            m_edits++;
             m_saveTimer.start();
+        }
     });
-    // clicking a label ticks its box: the press remembers the state, the click toggles if the view did not
-    auto pressed = std::make_shared<Qt::CheckState>(Qt::Unchecked);
-    connect(m_tree, &QTreeWidget::itemPressed, this, [pressed](QTreeWidgetItem *it) { *pressed = it->checkState(0); });
-    connect(m_tree, &QTreeWidget::itemClicked, this, [pressed](QTreeWidgetItem *it) {
-        if (it->flags() & Qt::ItemIsUserCheckable && it->checkState(0) == *pressed)
-            it->setCheckState(0, *pressed == Qt::Checked ? Qt::Unchecked : Qt::Checked);
-    });
+    m_tree->viewport()->installEventFilter(this);
     connect(&m_saveTimer, &QTimer::timeout, this, &Window::saveSelection);
-    connect(m_undo, &QAction::triggered, this, [this] {
-        m_cli->run({"undo", m_undoId}, this, [this](const QJsonValue &) {
-            message(i18n("Undone. Log out and back in to finish."), false);
-            reload(false);
-        });
-    });
+    connect(m_undoNow, &QLabel::linkActivated, this, [this] { undo(m_undoId); });
     connect(m_export, &QPushButton::clicked, this, &Window::exportFile);
     connect(import, &QPushButton::clicked, this, &Window::import);
     connect(syncNow, &QPushButton::clicked, this, [this] {
@@ -185,7 +181,6 @@ Window::Window()
         review({"sync"}, i18n("Sync"), i18n("Sync"));
     });
     connect(undoLink, &QLabel::linkActivated, this, &Window::undoDialog);
-    connect(uninstallLink, &QLabel::linkActivated, this, &Window::uninstall);
     connect(m_syncBox, &QCheckBox::clicked, this, &Window::enableFolder);
     reload();
 }
@@ -194,7 +189,11 @@ void Window::setBusy(bool busy)
 {
     for (QWidget *w : m_controls)
         w->setEnabled(!busy);
-    if (!busy) {
+    if (busy) {
+        m_note.clear(); // a new job starts: the last message is old news
+        m_undoId.clear();
+        updateLine();
+    } else {
         m_work.clear();
         updateLine();
         if (m_closing)
@@ -215,20 +214,36 @@ void Window::closeEvent(QCloseEvent *e)
     e->accept();
 }
 
+// Errors stay in the red bar until closed; everything else is a short note in the status line.
 void Window::message(const QString &text, bool error, const QString &undoId)
 {
+    if (error) {
+        m_bar->setText(text);
+        m_bar->animatedShow();
+        return;
+    }
+    m_note = text;
     m_undoId = undoId;
-    m_bar->removeAction(m_undo);
-    if (!undoId.isEmpty())
-        m_bar->addAction(m_undo);
-    m_bar->setWordWrap(error); // wrapping puts the buttons on a second row; keep short messages on one line
-    m_bar->setMessageType(error ? KMessageWidget::Error : KMessageWidget::Positive);
-    m_bar->setText(text);
-    m_bar->animatedShow();
-    if (error)
-        m_barTimer.stop();
-    else
-        m_barTimer.start(undoId.isEmpty() ? 4000 : 15000);
+    m_noteTimer.start(undoId.isEmpty() ? 6000 : 15000);
+    updateLine();
+}
+
+// Tree rows: one click (on the box or the label) toggles once, a double click is two clicks, and nothing expands
+// except the arrow. The view's own handling is bypassed; it guessed differently for boxes, labels and double clicks.
+bool Window::eventFilter(QObject *o, QEvent *e)
+{
+    const auto t = e->type();
+    if (o != m_tree->viewport() || (t != QEvent::MouseButtonPress && t != QEvent::MouseButtonDblClick && t != QEvent::MouseButtonRelease))
+        return QMainWindow::eventFilter(o, e);
+    auto *m = static_cast<QMouseEvent *>(e);
+    QTreeWidgetItem *it = m->button() == Qt::LeftButton ? m_tree->itemAt(m->position().toPoint()) : nullptr;
+    if (!it || !(it->flags() & Qt::ItemIsUserCheckable) || !m_tree->visualItemRect(it).contains(m->position().toPoint()))
+        return false; // the arrow, empty space, locked rows: the view's business
+    if (t != QEvent::MouseButtonRelease)
+        m_pressed = it;
+    else if (std::exchange(m_pressed, nullptr) == it)
+        it->setCheckState(0, it->checkState(0) == Qt::Checked ? Qt::Unchecked : Qt::Checked);
+    return true;
 }
 
 // The one place the status line is composed
@@ -238,11 +253,14 @@ void Window::updateLine()
     QString t;
     if (!m_work.isEmpty())
         t = m_work;
+    else if (!m_note.isEmpty())
+        t = m_note;
     else if (on && m_incoming > 0)
         t = i18np("%1 change from %2", "%1 changes from %2", m_incoming, m_incomingFrom);
     else if (on)
         t = m_last;
     m_line->setText(t);
+    m_undoNow->setVisible(!m_note.isEmpty() && !m_undoId.isEmpty() && m_work.isEmpty());
 }
 
 QString Window::lastSynced() const
@@ -264,6 +282,8 @@ QString Window::lastSynced() const
 void Window::reload(bool checkIncoming)
 {
     const int gen = ++m_gen;
+    const int edits = m_edits;
+    const bool saving = m_saves || m_saveTimer.isActive();
     m_cli->run({"info"}, this, [=, this](const QJsonValue &i) {
         if (gen != m_gen)
             return;
@@ -285,7 +305,12 @@ void Window::reload(bool checkIncoming)
     m_cli->run({"status"}, this, [=, this](const QJsonValue &s) {
         if (gen != m_gen)
             return;
+        // an answer older than the user's last tick must not undo it
+        const bool keep = saving || edits != m_edits || m_saves || m_saveTimer.isActive();
+        const QJsonArray mine = keep ? selection() : QJsonArray();
         m_status = s.toObject();
+        if (keep)
+            m_status["exclude"] = mine;
         for (const QJsonValue &c : m_status["categories"].toArray())
             m_cats[c["id"].toString()] = c;
         fillTree();
@@ -380,7 +405,7 @@ void Window::flush()
 }
 
 // The tree only knows the rows it shows: anything else already switched off in the settings stays as it was.
-void Window::saveSelection()
+QJsonArray Window::selection() const
 {
     QSet<QString> shown;
     QJsonArray off;
@@ -402,8 +427,15 @@ void Window::saveSelection()
     for (const QJsonValue &x : m_status["exclude"].toArray())
         if (!shown.contains(x.toString()))
             off << x;
+    return off;
+}
+
+void Window::saveSelection()
+{
+    const QJsonArray off = selection();
     m_status["exclude"] = off;
-    m_cli->run({"config", "--exclude", json(off)}, this, [this](const QJsonValue &) { finishClosing(); }, [this](const QString &e) { message(e, true); reload(false); }, false, true);
+    m_saves++;
+    m_cli->run({"config", "--exclude", json(off)}, this, [this](const QJsonValue &) { m_saves--; finishClosing(); }, [this](const QString &e) { m_saves--; message(e, true); reload(false); }, false, true);
 }
 
 void Window::exportFile()
@@ -493,69 +525,14 @@ void Window::undoDialog()
         col->addWidget(box);
         d.resize(28 * fontMetrics().height(), 18 * fontMetrics().height());
         if (d.exec() == QDialog::Accepted && list->currentItem())
-            m_cli->run({"undo", list->currentItem()->data(IdRole).toString()}, this, [this](const QJsonValue &) {
-                message(i18n("Undone. Log out and back in to finish."), false);
-                reload(false);
-            });
+            undo(list->currentItem()->data(IdRole).toString());
     });
 }
 
-void Window::uninstall()
+void Window::undo(const QString &id)
 {
-    QDialog d(this);
-    d.setWindowTitle(i18n("Uninstall Karry"));
-    auto *v = new QVBoxLayout(&d);
-    auto *intro = new QLabel(i18n("These Karry files will be removed. Your KDE settings and the sync folder are never touched."));
-    intro->setWordWrap(true);
-    auto *paths = new QPlainTextEdit;
-    paths->setReadOnly(true);
-    paths->setLineWrapMode(QPlainTextEdit::NoWrap);
-    paths->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    auto *keep = new QCheckBox(i18n("Keep snapshots"));
-    keep->setChecked(true);
-    auto *box = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    auto *remove = box->addButton(i18n("Uninstall"), QDialogButtonBox::AcceptRole);
-    remove->setIcon(QIcon::fromTheme("edit-delete"));
-    remove->setEnabled(false);
-    // only the newest answer counts; a failure shows here, not behind the dialog
-    auto serial = std::make_shared<int>(0);
-    auto list = [&, serial] {
-        const int n = ++*serial;
-        remove->setEnabled(false);
-        m_cli->run(keep->isChecked() ? QStringList{"uninstall", "--keep-snapshots"} : QStringList{"uninstall"}, &d, [=, &d](const QJsonValue &a) {
-            if (n != *serial)
-                return;
-            QStringList l;
-            for (const QJsonValue &p : a.toArray())
-                l << p.toString();
-            paths->setPlainText(l.isEmpty() ? i18n("Nothing to remove.") : l.join('\n'));
-            remove->setEnabled(true);
-        }, [=](const QString &e) {
-            if (n == *serial)
-                paths->setPlainText(e);
-        }, true);
-    };
-    list();
-    connect(keep, &QCheckBox::toggled, &d, list);
-    connect(box, &QDialogButtonBox::accepted, &d, &QDialog::accept);
-    connect(box, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-    for (QWidget *w : QList<QWidget *>{intro, paths, keep, box})
-        v->addWidget(w);
-    d.resize(32 * fontMetrics().height(), 18 * fontMetrics().height());
-    if (d.exec() != QDialog::Accepted)
-        return;
-    QStringList args = {"uninstall", "--yes"};
-    if (keep->isChecked())
-        args << "--keep-snapshots";
-    m_cli->run(args, this, [this](const QJsonValue &) {
-        const QString exe = QCoreApplication::applicationFilePath(), appimage = qEnvironmentVariable("APPIMAGE");
-        if (exe.startsWith("/usr/"))
-            QMessageBox::information(this, i18n("Karry's data was removed"), i18n("To remove the program itself, uninstall the Karry package with your package manager."));
-        else if (!appimage.isEmpty()) {
-            if (QMessageBox::question(this, i18n("Karry's data was removed"), i18n("Delete the AppImage too?\n\n%1", appimage)) == QMessageBox::Yes)
-                QFile::remove(appimage);
-        } else
-            QMessageBox::information(this, i18n("Karry's data was removed"), i18n("You can delete the program normally."));
-        QApplication::quit();
+    m_cli->run({"undo", id}, this, [this](const QJsonValue &r) {
+        message(r.toObject()["needs_logout"].toBool() ? i18n("Undone. Log out and back in to finish.") : i18n("Undone."), false);
+        reload(false);
     });
 }

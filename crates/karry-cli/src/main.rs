@@ -78,7 +78,9 @@ fn run() -> R {
         }
         "undo" => {
             let s = store::undo(&ctx, args.get(1).map(|s| s.as_str()))?;
-            show(json, &s, || format!("restored snapshot {} ({} files)", s.id, s.files.len()));
+            let mut v = serde_json::to_value(&s).unwrap();
+            v["needs_logout"] = ctx.roots.config.join(karry_core::scan::PENDING_SCRIPT).exists().into(); // a staged restore waits for the next login
+            show(json, &v, || format!("restored snapshot {} ({} files)", s.id, s.files.len()));
         }
         "backup" => {
             let dir = args.get(1).filter(|a| !a.starts_with("--")).map(|d| Path::new(d).to_path_buf());

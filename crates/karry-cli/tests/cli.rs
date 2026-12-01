@@ -253,6 +253,7 @@ fn export_restore_undo_roundtrip() {
     assert!(b.fails(&["undo", "zzz"]).contains("no such snapshot"));
     let u = b.ok(&["undo", &id]);
     assert_eq!(u["id"], id.as_str());
+    assert_eq!(u["needs_logout"], false);
     assert!(b.read("kwinrc").contains("BorderSnapZone=1") && !b.read("kwinrc").contains("42"));
     assert_eq!(std::fs::read(b.cfg("kdeglobals")).unwrap(), snap_before);
     let u2 = b.ok(&["undo"]);

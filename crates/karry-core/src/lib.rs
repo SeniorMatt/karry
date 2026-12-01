@@ -234,6 +234,12 @@ pub struct Output {
     pub stdout: String,
     pub stderr: String,
 }
+impl Output {
+    /// Does the tool's own text (either stream) mention `word`?
+    pub fn said(&self, word: &str) -> bool {
+        self.stdout.contains(word) || self.stderr.contains(word)
+    }
+}
 pub trait Runner: Send + Sync {
     fn run(&self, cmd: &Cmd) -> std::io::Result<Output>;
 }
