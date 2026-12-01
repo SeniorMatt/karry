@@ -3,6 +3,8 @@
 #include "harness.h"
 #include <QJsonArray>
 #include <QMouseEvent>
+#include <QProxyStyle>
+#include <QStyleFactory>
 #include <QStyleOptionViewItem>
 
 class TreeTest : public QObject
@@ -154,6 +156,31 @@ private slots:
         QTest::mouseClick(ui.tree()->viewport(), Qt::LeftButton, {}, QPoint(r.left() - 8, r.center().y()));
         QVERIFY(top->isExpanded());
         QCOMPARE(top->checkState(0), before);
+    }
+    // Breeze animates tree views, and an animating tree ignores the next click on an arrow
+    void theArrowAnswersEveryClickEvenWithAnAnimatingStyle()
+    {
+        struct Animating : QProxyStyle {
+            void polish(QWidget *w) override
+            {
+                QProxyStyle::polish(w);
+                if (auto *t = qobject_cast<QTreeView *>(w))
+                    t->setAnimated(true);
+            }
+        };
+        Env e;
+        e.use();
+        QApplication::setStyle(new Animating);
+        Ui ui;
+        QVERIFY(ui.ready());
+        QVERIFY(!ui.tree()->isAnimated());
+        Item *top = ui.top("Windows");
+        const QRect r = ui.tree()->visualItemRect(top);
+        const QPoint arrow(r.left() - 8, r.center().y());
+        QTest::mouseClick(ui.tree()->viewport(), Qt::LeftButton, {}, arrow);
+        QTest::mouseClick(ui.tree()->viewport(), Qt::LeftButton, {}, arrow, 50);
+        QVERIFY(!top->isExpanded());
+        QApplication::setStyle(QStyleFactory::create("Fusion"));
     }
     void childrenFollowTheirCategory()
     {

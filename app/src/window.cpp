@@ -170,6 +170,8 @@ Window::Window()
         }
     });
     m_tree->viewport()->installEventFilter(this);
+    m_tree->installEventFilter(this); // keeps the tree unanimated: an animating QTreeView ignores clicks on the arrows
+    m_tree->setAnimated(false);
     connect(&m_saveTimer, &QTimer::timeout, this, &Window::saveSelection);
     connect(m_undoNow, &QLabel::linkActivated, this, [this] { undo(m_undoId); });
     connect(m_export, &QPushButton::clicked, this, &Window::exportFile);
@@ -233,6 +235,8 @@ void Window::message(const QString &text, bool error, const QString &undoId)
 bool Window::eventFilter(QObject *o, QEvent *e)
 {
     const auto t = e->type();
+    if (o == m_tree && (t == QEvent::Polish || t == QEvent::StyleChange))
+        QMetaObject::invokeMethod(m_tree, [this] { m_tree->setAnimated(false); }, Qt::QueuedConnection); // after Breeze polishes it on
     if (o != m_tree->viewport() || (t != QEvent::MouseButtonPress && t != QEvent::MouseButtonDblClick && t != QEvent::MouseButtonRelease))
         return QMainWindow::eventFilter(o, e);
     auto *m = static_cast<QMouseEvent *>(e);
