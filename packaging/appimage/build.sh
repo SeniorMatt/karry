@@ -31,8 +31,8 @@ find $A/usr -type f \( -name '*.so*' -o -path '*/bin/karry' -o -path '*/karry/ka
   grep -v -E '/lib(GL|EGL|GLX|OpenGL|GLdispatch|gbm|drm|vulkan)[.-]' | while read -r f; do cp -L "$f" $A/usr/lib/; done
 cp -L /usr/lib/ld-linux-x86-64.so.2 $A/usr/lib/
 T=appimagetool-1.9.1-x86_64.AppImage R=runtime-20251108-x86_64
-curl -fsSL -o $T https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-curl -fsSL -o $R https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o $T https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o $R https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
 echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $T
 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $R" | sha256sum -c -
 chmod +x $T
