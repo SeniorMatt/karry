@@ -36,4 +36,4 @@ curl -fsSL -o $R https://github.com/AppImage/type2-runtime/releases/download/202
 echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $T
 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $R" | sha256sum -c -
 chmod +x $T
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./$T --no-appstream --runtime-file $R --comp zstd $A Karry-x86_64.AppImage
+ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./$T --no-appstream -u "gh-releases-zsync|SeniorMatt|karry|latest|Karry-x86_64.AppImage.zsync" --runtime-file $R --comp zstd $A Karry-x86_64.AppImage

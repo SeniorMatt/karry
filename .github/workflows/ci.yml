@@ -61,11 +61,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Karry-x86_64.AppImage
-          path: Karry-x86_64.AppImage
+          path: Karry-x86_64.AppImage*
       - if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           for i in $(seq 20); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 30; done
-          gh release upload "$GITHUB_REF_NAME" Karry-x86_64.AppImage --clobber
+          gh release upload "$GITHUB_REF_NAME" Karry-x86_64.AppImage Karry-x86_64.AppImage.zsync --clobber
