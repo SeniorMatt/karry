@@ -45,9 +45,28 @@ static bool covers(const QStringList &off, const QString &id, const QString &pat
 }
 
 // A text link in the palette's link colour; Tab reaches it and it shows a focus ring like any link
+// an underlined link in the normal text colour (the owner finds blue links distracting); follows theme changes.
+// Qt colours a link when it parses the text, so the colour goes into the text itself.
+struct Link : QLabel {
+    QString label;
+    explicit Link(const QString &t) : label(t) { tint(); }
+    void tint()
+    {
+        const QString html = QString("<a href=\"#\" style=\"color:%1\">%2</a>").arg(palette().color(QPalette::WindowText).name(), label.toHtmlEscaped());
+        if (text() != html)
+            setText(html);
+    }
+    void changeEvent(QEvent *e) override
+    {
+        QLabel::changeEvent(e);
+        if (e->type() == QEvent::PaletteChange)
+            tint();
+    }
+};
+
 static QLabel *link(const QString &text)
 {
-    auto *l = new QLabel(QString("<a href=\"#\">%1</a>").arg(text.toHtmlEscaped()));
+    auto *l = new Link(text);
     l->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
     l->setCursor(Qt::PointingHandCursor);
     return l;
@@ -133,10 +152,6 @@ Window::Window()
 
     auto *import = new QPushButton(QIcon::fromTheme("document-import"), i18n("Import…"));
     m_export = new QPushButton(QIcon::fromTheme("document-export"), i18n("Export…"));
-    m_export->setDefault(true);
-    auto *box = new QDialogButtonBox;
-    box->addButton(import, QDialogButtonBox::ActionRole);
-    box->addButton(m_export, QDialogButtonBox::ActionRole);
 
     const QList<QPair<QObject *, const char *>> names = {{m_tree, "tree"}, {m_syncBox, "syncBox"}, {m_folderRow, "folderRow"}, {m_folder, "folder"}, {m_line, "line"}, {m_bar, "bar"},
         {m_export, "export"}, {import, "import"}, {syncNow, "syncNow"}, {change, "change"}, {undoLink, "undoLink"}, {m_undoNow, "undoNow"}};
@@ -144,20 +159,24 @@ Window::Window()
         n.first->setObjectName(n.second); // tests find widgets by these
     auto *central = new QWidget;
     auto *v = new QVBoxLayout(central);
-    const int pad = style()->pixelMetric(QStyle::PM_LayoutLeftMargin) + em; // room to breathe, like a System Settings page
+    const int pad = style()->pixelMetric(QStyle::PM_LayoutLeftMargin) + em / 2;
     v->setContentsMargins(pad, pad, pad, pad);
     v->setSpacing(em / 2);
     v->addWidget(heading);
     v->addWidget(m_bar);
     v->addWidget(m_tree, 1);
-    v->addWidget(m_syncBox);
-    v->addWidget(m_folderRow);
     auto *status = new QHBoxLayout;
     status->addWidget(m_line, 1);
     status->addWidget(m_undoNow);
     status->addWidget(undoLink);
     v->addLayout(status);
-    v->addWidget(box);
+    v->addWidget(m_folderRow); // right above the switch that shows it
+    auto *bottom = new QHBoxLayout; // one compact row: the sync switch on the left, the two actions on the right
+    bottom->addWidget(m_syncBox);
+    bottom->addStretch(1);
+    bottom->addWidget(import);
+    bottom->addWidget(m_export);
+    v->addLayout(bottom);
     setCentralWidget(central);
     m_controls = {m_tree, m_syncBox, m_folderRow, undoLink, import, m_export};
 

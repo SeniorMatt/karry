@@ -1065,19 +1065,25 @@ private slots:
         QCOMPARE(ui.w->palette().color(QPalette::Window), QColor(35, 38, 41));
         QCOMPARE(ui.button("export")->palette().color(QPalette::Button), QColor(49, 54, 59));
         QCOMPARE(ui.button("import")->palette().color(QPalette::Button), QColor(49, 54, 59));
+        QVERIFY(ui.at<QLabel>("undoLink")->text().contains("color:#fcfcfc")); // links are text-coloured, also after a switch
         QApplication::setPalette(light);
         QTest::qWait(50);
         QCOMPARE(ui.button("export")->palette().color(QPalette::Button), light.color(QPalette::Button));
     }
-    void exportIsTheDefaultButtonAndLinksKeepFocusRings()
+    void noButtonIsHighlightedAndLinksKeepFocusRings()
     {
         Env e;
         e.use();
         Ui ui;
         QVERIFY(ui.ready());
-        QVERIFY(ui.button("export")->isDefault());
+        QVERIFY(!ui.button("export")->isDefault()); // the owner does not want a blue button
         QVERIFY(!ui.button("import")->isDefault());
-        for (const char *n : {"undoLink"}) {
+        // sync switch, Import and Export share one row
+        const int y = ui.button("export")->geometry().center().y();
+        QCOMPARE(ui.button("import")->geometry().center().y(), y);
+        QVERIFY(qAbs(ui.at<QCheckBox>("syncBox")->mapTo(ui.w.get(), ui.at<QCheckBox>("syncBox")->rect().center()).y() - ui.button("export")->mapTo(ui.w.get(), ui.button("export")->rect().center()).y()) <= 2);
+        for (const char *n : {"undoLink", "undoNow"}) {
+            QVERIFY(ui.at<QLabel>(n)->text().contains("color:" + ui.at<QLabel>(n)->palette().color(QPalette::WindowText).name())); // not blue
             QVERIFY(ui.at<QLabel>(n)->focusPolicy() != Qt::NoFocus);
             QVERIFY(ui.at<QLabel>(n)->text().contains("<a href"));
         }
