@@ -95,6 +95,11 @@ fn machine_files_stay_in_machine_dir_and_restore_only_there() {
     apply::apply(&same.ctx, &inc, "r", false, false).unwrap();
     let k = same.read("kwinrc");
     assert!(k.contains("BorderSnapZone=10") && k.contains("[Compositing]"));
+    // unticked items still come in from a chosen file: the ticks only shape export and sync
+    let mut cfg = sync::init_none(&same.ctx).unwrap();
+    cfg.exclude = vec!["config/kwinrc".into(), "windows".into()];
+    sync::save(&same.ctx, cfg).unwrap();
+    assert!(store::load(&same.ctx, &s, None).unwrap().files.iter().any(|f| f.store_path == "config/kwinrc"));
 }
 
 #[test]
@@ -597,4 +602,55 @@ fn missing_reload_tool_is_skipped_and_failing_one_is_a_warning() {
         assert_eq!(r.warnings.iter().any(|w| w.contains("plasma-apply-colorscheme")), warned, "{:?}", r.warnings);
         assert_eq!(r.warnings.len(), warned as usize, "{:?}", r.warnings);
     }
+}
+
+fn desktops_source(dir: &Path, out: &Path) -> Store {
+    let w = World::new(dir, "aaaa-source-machine", false);
+    let names: String = (1..=6).map(|i| format!("Id_{i}=id{i}\nName_{i}=Work {i}\n")).collect();
+    w.put("kwinrc", &format!("[Desktops]\nNumber=6\n{names}"));
+    let s = Store::create(out).unwrap();
+    store::backup(&w.ctx, &s, None, false).unwrap();
+    s
+}
+fn kwin_reply(n: usize) -> String {
+    let items: String = (1..=n).map(|i| format!("      struct {{\n         uint32 {}\n         string \"k{i}\"\n         string \"Desktop {i}\"\n      }}\n", i - 1)).collect();
+    format!("method return time=1 sender=:1.5 -> destination=:1.9 serial=3 reply_serial=2\n   variant       array [\n{items}   ]\n")
+}
+const KWIN_GET: &str = "dbus-send --session --print-reply --dest=org.kde.KWin /VirtualDesktopManager org.freedesktop.DBus.Properties.Get";
+const KWIN_VDM: &str = "dbus-send --session --print-reply --dest=org.kde.KWin /VirtualDesktopManager org.kde.KWin.VirtualDesktopManager.";
+
+#[test]
+fn import_removes_extra_virtual_desktops_and_renames_the_rest() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = desktops_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", true);
+    t.rec.respond(KWIN_GET, 0, &kwin_reply(7));
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    let calls: Vec<String> = lines(&t).into_iter().filter(|c| c.starts_with(KWIN_VDM)).map(|c| c[KWIN_VDM.len()..].to_string()).collect();
+    assert_eq!(calls[0], "removeDesktop string:k7");
+    assert_eq!(calls.len(), 7, "{calls:?}");
+    assert_eq!(calls[1], "setDesktopName string:k1 string:Work 1");
+    assert_eq!(calls[6], "setDesktopName string:k6 string:Work 6");
+}
+
+#[test]
+fn import_creates_missing_virtual_desktops() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = desktops_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", true);
+    t.rec.respond(KWIN_GET, 0, &kwin_reply(4));
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    let calls: Vec<String> = lines(&t).into_iter().filter(|c| c.starts_with(KWIN_VDM)).map(|c| c[KWIN_VDM.len()..].to_string()).collect();
+    assert!(!calls.iter().any(|c| c.starts_with("removeDesktop")), "{calls:?}");
+    assert_eq!(&calls[4..], ["createDesktop uint32:4 string:Work 5", "createDesktop uint32:5 string:Work 6"]);
+    assert_eq!(calls.len(), 6, "{calls:?}");
+}
+
+#[test]
+fn virtual_desktops_untouched_when_plasma_is_not_running() {
+    let (a, out, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let s = desktops_source(a.path(), out.path());
+    let t = World::new(b.path(), "bbbb", false);
+    apply::apply(&t.ctx, &store::load(&t.ctx, &s, None).unwrap(), "restore", false, false).unwrap();
+    assert!(lines(&t).is_empty(), "{:?}", lines(&t));
 }

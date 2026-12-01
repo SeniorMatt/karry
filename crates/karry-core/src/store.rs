@@ -276,7 +276,7 @@ pub fn load(ctx: &Ctx, store: &Store, only: Option<&[String]>) -> Result<Incomin
     }
     let me = ctx.machine();
     let mut inc = Incoming { warnings: rep.warnings, ..Default::default() };
-    let exclude = scan::exclusions(ctx);
+    // a chosen file is restored whole: the ticks (karry.toml `exclude`) only shape export and sync
     for part in [Part::Shared, Part::Machine(me.id.clone())] {
         let Some(m) = store.manifest(&part)? else { continue };
         if part == Part::Shared {
@@ -285,7 +285,7 @@ pub fn load(ctx: &Ctx, store: &Store, only: Option<&[String]>) -> Result<Incomin
         }
         for it in m.items.iter().filter(|i| {
             let cat = ctx.catalog.find(&i.store_path).map(|e| e.category.clone()).unwrap_or_default();
-            only.is_none_or(|o| o.contains(&cat)) && !scan::is_excluded(&exclude, &cat, &i.store_path)
+            only.is_none_or(|o| o.contains(&cat))
         }) {
             let e = ctx.catalog.find(&it.store_path).unwrap();
             inc.files.push(Desired {

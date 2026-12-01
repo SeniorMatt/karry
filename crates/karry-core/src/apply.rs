@@ -232,6 +232,9 @@ pub fn execute(ctx: &Ctx, plan: &Plan, inc: &Incoming) -> Result<Vec<String>> {
         names.sort();
         names.dedup();
         apply_theme(ctx, plan, &mut warns);
+        if plan.changes.iter().any(|c| c.store_path == "config/kwinrc" && c.is_file_op()) {
+            apply_desktops(ctx, inc, &mut warns);
+        }
         for n in names.into_iter().filter(|n| !(restart_shell && *n == "plasmashell")) {
             for line in ctx.catalog.reload.get(n).into_iter().flatten() {
                 live(ctx, &mut warns, Cmd::parse(line));
@@ -289,6 +292,39 @@ fn apply_theme(ctx: &Ctx, plan: &Plan, warns: &mut Vec<String>) {
     }
     if let Some((name, _)) = value("config/kcminputrc", "Mouse", "cursorTheme") {
         live(ctx, warns, Cmd::new("plasma-apply-cursortheme", &[&name]));
+    }
+}
+
+/// KWin keeps its virtual desktops in memory and writes them back over kwinrc, so make the running
+/// KWin match the imported [Desktops] section: add or remove at the end, rename the rest.
+fn apply_desktops(ctx: &Ctx, inc: &Incoming, warns: &mut Vec<String>) {
+    // from the imported file, not the one on disk: KWin may already have written its own list back there
+    let parts = inc.files.iter().filter(|f| f.store_path == "config/kwinrc"); // a shared and maybe a machine part
+    let found = parts.filter_map(|f| KConfig::parse(&String::from_utf8_lossy(&f.content.read().ok()?)).ok()).find_map(|kc| {
+        let n = kc.get("[Desktops]", "Number")?.trim().parse::<usize>().ok().filter(|n| *n > 0)?;
+        Some((kc, n))
+    });
+    let Some((kc, n)) = found else { return };
+    let want: Vec<String> = (1..=n).map(|i| kc.get("[Desktops]", &format!("Name_{i}")).map(|v| kconfig::unescape(&v)).unwrap_or_else(|| format!("Desktop {i}"))).collect();
+    let dbus = |args: &[&str]| {
+        let mut a = vec!["--session", "--print-reply", "--dest=org.kde.KWin", "/VirtualDesktopManager"];
+        a.extend(args);
+        Cmd::new("dbus-send", &a)
+    };
+    let Some(o) = live(ctx, warns, dbus(&["org.freedesktop.DBus.Properties.Get", "string:org.kde.KWin.VirtualDesktopManager", "string:desktops"])) else { return };
+    // each desktop prints as: uint32 position, string id, string name
+    let strs: Vec<&str> = o.stdout.lines().filter_map(|l| l.trim().strip_prefix("string \"")?.strip_suffix('"')).collect();
+    let have: Vec<(&str, &str)> = strs.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    for (id, _) in have.iter().skip(n).rev() {
+        live(ctx, warns, dbus(&["org.kde.KWin.VirtualDesktopManager.removeDesktop", &format!("string:{id}")]));
+    }
+    for (i, (id, name)) in have.iter().take(n).enumerate() {
+        if *name != want[i] {
+            live(ctx, warns, dbus(&["org.kde.KWin.VirtualDesktopManager.setDesktopName", &format!("string:{id}"), &format!("string:{}", want[i])]));
+        }
+    }
+    for (i, name) in want.iter().enumerate().skip(have.len()) {
+        live(ctx, warns, dbus(&["org.kde.KWin.VirtualDesktopManager.createDesktop", &format!("uint32:{i}"), &format!("string:{name}")]));
     }
 }
 
