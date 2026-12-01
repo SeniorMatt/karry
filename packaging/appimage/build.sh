@@ -16,6 +16,7 @@ chmod +x $A/usr/bin/karry-cli
 cp packaging/appimage/AppRun $A/ && chmod +x $A/AppRun
 # AppImage icons are PNG: Gear Lever copies .DirIcon to a path without an extension, and KDE (the launch cursor) only reads a PNG there
 cp app/org.kde.karry.desktop app/org.kde.karry.png $A/ && cp app/org.kde.karry.png $A/.DirIcon
+echo "X-AppImage-Version=${KARRY_VERSION:-dev}" >> $A/org.kde.karry.desktop  # what AppImage managers show and compare
 cp app/org.kde.karry.svg $A/usr/share/icons/hicolor/scalable/apps/
 for d in platforms wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client xcbglintegrations imageformats iconengines styles kiconthemes6; do
   [ -d $Q/$d ] && cp -r $Q/$d $A/usr/lib/qt6/plugins/

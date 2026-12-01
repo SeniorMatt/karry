@@ -58,6 +58,8 @@ jobs:
       - run: cargo build --release --locked -p karry-cli
       - run: cmake -B build -G Ninja && cmake --build build
       - run: packaging/appimage/build.sh
+        env:
+          KARRY_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || 'dev' }}
       - uses: actions/upload-artifact@v4
         with:
           name: Karry-x86_64.AppImage
@@ -66,6 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+        shell: bash
         run: |
-          for i in $(seq 20); do gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && break; sleep 30; done
+          # one rolling "Karry beta" release: each build moves it to its own beta-N tag, because updaters
+          # such as Shelly only see an update when the release tag changes
+          old=$(gh release view --json tagName -q .tagName)
+          gh release edit "$old" --tag "$GITHUB_REF_NAME" --title "Karry beta" --latest --notes "Karry is in beta: this one release is updated in place with every fix. Download Karry-x86_64.AppImage, or let Gear Lever or Shelly keep it up to date.
+
+          Build $GITHUB_REF_NAME, $(date -u '+%Y-%m-%d %H:%M') UTC, commit ${GITHUB_SHA::7}."
           gh release upload "$GITHUB_REF_NAME" Karry-x86_64.AppImage Karry-x86_64.AppImage.zsync --clobber
+          [ "$old" = "$GITHUB_REF_NAME" ] || gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$old"
