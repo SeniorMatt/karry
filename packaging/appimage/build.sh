@@ -14,7 +14,8 @@ exec "$H/lib/ld-linux-x86-64.so.2" --library-path "$H/lib" "$H/lib/karry/karry-c
 W
 chmod +x $A/usr/bin/karry-cli
 cp packaging/appimage/AppRun $A/ && chmod +x $A/AppRun
-cp app/org.kde.karry.desktop app/org.kde.karry.svg $A/
+# AppImage icons are PNG: Gear Lever copies .DirIcon to a path without an extension, and KDE (the launch cursor) only reads a PNG there
+cp app/org.kde.karry.desktop app/org.kde.karry.png $A/ && cp app/org.kde.karry.png $A/.DirIcon
 cp app/org.kde.karry.svg $A/usr/share/icons/hicolor/scalable/apps/
 for d in platforms wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client xcbglintegrations imageformats iconengines styles kiconthemes6; do
   [ -d $Q/$d ] && cp -r $Q/$d $A/usr/lib/qt6/plugins/
@@ -37,3 +38,4 @@ echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $T
 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  $R" | sha256sum -c -
 chmod +x $T
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./$T --no-appstream -u "gh-releases-zsync|SeniorMatt|karry|latest|Karry-x86_64.AppImage.zsync" --runtime-file $R --comp zstd $A Karry-x86_64.AppImage
+head -c 4 $A/.DirIcon | grep -q PNG
