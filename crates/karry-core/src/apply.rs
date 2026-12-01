@@ -166,7 +166,7 @@ pub fn execute(ctx: &Ctx, plan: &Plan, inc: &Incoming) -> Result<Vec<String>> {
         let keys: Vec<&Change> = chs.iter().copied().filter(|c| !matches!(c.what, What::WriteFile { .. })).collect();
         if plasma && strat == Apply::Kwrite && keys.len() == chs.len() {
             for c in keys {
-                let mut a: Vec<String> = vec!["--file".into(), c.abs.clone()];
+                let mut a: Vec<String> = vec!["--notify".into(), "--file".into(), c.abs.clone()];
                 let (g, k, v) = match &c.what {
                     What::SetKey { group, key, value, .. } => (group, key, Some(value)),
                     What::DeleteKey { group, key, .. } => (group, key, None),

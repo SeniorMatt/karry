@@ -5,6 +5,13 @@ LIB="$HERE/usr/lib"
 BIN=karry
 case "${ARGV0##*/}" in karry-cli) BIN=karry-cli ;; esac
 if [ "$1" = cli ]; then BIN=karry-cli; shift; fi
+# remember the host's values (karry-cli gives them back to the host tools it starts); "=" marks a set variable
+if [ -z "$KARRY_HOST_SAVED" ]; then
+  for v in QT_PLUGIN_PATH PATH XDG_DATA_DIRS QT_QPA_PLATFORMTHEME QT_STYLE_OVERRIDE QT_QPA_PLATFORM; do
+    eval "if [ \"\${$v+x}\" ]; then export KARRY_HOST_$v=\"=\$$v\"; else export KARRY_HOST_$v=; fi"
+  done
+  export KARRY_HOST_SAVED=1
+fi
 export QT_PLUGIN_PATH="$LIB/qt6/plugins"
 # the bundled karry-cli wrapper is found through PATH
 export PATH="$HERE/usr/bin:$PATH"

@@ -133,7 +133,7 @@ fn undo_while_plasma_runs_uses_safe_strategies() {
     store::undo(&t.ctx, Some(&id)).unwrap();
     let calls: Vec<String> = t.rec.calls().iter().map(Cmd::line).collect();
     let kw = t.cfg("kwinrc").display().to_string();
-    assert!(calls.contains(&format!("kwriteconfig6 --file {kw} --group Windows --key BorderSnapZone 5")), "{calls:?}");
+    assert!(calls.contains(&format!("kwriteconfig6 --notify --file {kw} --group Windows --key BorderSnapZone 5")), "{calls:?}");
     assert!(t.read("kwinrc").contains("BorderSnapZone=10"), "kwrite file must not be overwritten while Plasma runs");
 }
 
@@ -178,9 +178,9 @@ fn strategies_run_the_right_commands() {
     let r = apply::apply(&t.ctx, &inc, "restore", false, false).unwrap();
     let calls: Vec<String> = t.rec.calls().iter().map(Cmd::line).collect();
     let kd = t.cfg("kdeglobals").display().to_string();
-    assert!(calls.contains(&format!("kwriteconfig6 --file {kd} --group General --key ColorScheme BreezeDark")), "{calls:?}");
+    assert!(calls.contains(&format!("kwriteconfig6 --notify --file {kd} --group General --key ColorScheme BreezeDark")), "{calls:?}");
     let kw = t.cfg("kwinrc").display().to_string();
-    assert!(calls.contains(&format!("kwriteconfig6 --file {kw} --group Windows --key BorderSnapZone 10")));
+    assert!(calls.contains(&format!("kwriteconfig6 --notify --file {kw} --group Windows --key BorderSnapZone 10")));
     assert_eq!(t.read("kdeglobals"), "[General]\nColorScheme=Old\n", "kwrite file must not be overwritten");
     assert!(calls.contains(&"dbus-send --session --dest=org.kde.KWin --type=method_call /KWin org.kde.KWin.reconfigure".to_string()));
     // logout: staged, target untouched, login script written

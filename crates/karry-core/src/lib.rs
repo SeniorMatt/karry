@@ -244,10 +244,24 @@ pub trait Runner: Send + Sync {
     fn run(&self, cmd: &Cmd) -> std::io::Result<Output>;
 }
 pub struct RealRunner;
+/// Variables the AppImage's AppRun overrides for itself; it saves the originals as KARRY_HOST_<NAME> ("=value", or empty if unset).
+pub const APPRUN_VARS: [&str; 6] = ["QT_PLUGIN_PATH", "PATH", "XDG_DATA_DIRS", "QT_QPA_PLATFORMTHEME", "QT_STYLE_OVERRIDE", "QT_QPA_PLATFORM"];
+/// What a host tool must see: (name, Some(value) to set | None to remove) for each variable AppRun saved.
+pub fn host_env(get: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, Option<String>)> {
+    APPRUN_VARS.iter().filter_map(|n| get(&format!("KARRY_HOST_{n}")).map(|v| (*n, v.strip_prefix('=').map(String::from)))).collect()
+}
 impl Runner for RealRunner {
     fn run(&self, cmd: &Cmd) -> std::io::Result<Output> {
+        let mut c = std::process::Command::new(&cmd.program);
+        // host tools must not load the AppImage's Qt plugins or find its binaries first
+        for (n, v) in host_env(|k| std::env::var(k).ok()) {
+            match v {
+                Some(v) => c.env(n, v),
+                None => c.env_remove(n),
+            };
+        }
         // never wait for a password or a host-key question: fail instead
-        let o = std::process::Command::new(&cmd.program).args(&cmd.args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or("ssh -o BatchMode=yes".into())).stdin(std::process::Stdio::null()).output()?;
+        let o = c.args(&cmd.args).env("GIT_TERMINAL_PROMPT", "0").env("GIT_SSH_COMMAND", std::env::var("GIT_SSH_COMMAND").unwrap_or("ssh -o BatchMode=yes".into())).stdin(std::process::Stdio::null()).output()?;
         Ok(Output {
             code: o.status.code().unwrap_or(-1),
             stdout: String::from_utf8_lossy(&o.stdout).into(),
@@ -316,5 +330,30 @@ impl Ctx {
     }
     pub fn run(&self, line: &str) -> Option<Output> {
         self.runner.run(&Cmd::parse(line)).ok().filter(|o| o.code == 0)
+    }
+}
+
+#[cfg(test)]
+mod env_tests {
+    use super::*;
+    #[test]
+    fn host_env_restores_saved_values() {
+        let saved = |k: &str| match k {
+            "KARRY_HOST_PATH" => Some("=/usr/bin".to_string()),
+            "KARRY_HOST_QT_PLUGIN_PATH" => Some(String::new()), // was unset on the host
+            _ => None,
+        };
+        assert_eq!(host_env(saved), vec![("QT_PLUGIN_PATH", None), ("PATH", Some("/usr/bin".into()))]);
+        assert!(host_env(|_| None).is_empty());
+    }
+    #[test]
+    fn real_runner_gives_children_the_host_env() {
+        // only this test touches these variables
+        std::env::set_var("QT_STYLE_OVERRIDE", "appimage");
+        std::env::set_var("KARRY_HOST_QT_STYLE_OVERRIDE", "=fusion");
+        std::env::set_var("QT_PLUGIN_PATH", "/appimage/plugins");
+        std::env::set_var("KARRY_HOST_QT_PLUGIN_PATH", "");
+        let o = RealRunner.run(&Cmd::new("sh", &["-c", "echo \"$QT_STYLE_OVERRIDE|${QT_PLUGIN_PATH-unset}\""])).unwrap();
+        assert_eq!(o.stdout.trim(), "fusion|unset");
     }
 }

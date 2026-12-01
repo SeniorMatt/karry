@@ -494,6 +494,12 @@ void Window::applied(const QJsonObject &r)
     QString text = r["published"].isArray() ? i18n("Synced.") : i18n("Imported.");
     if (r["plan"].toObject()["needs_logout"].toBool())
         text += " " + i18n("Log out and back in to finish.");
+    for (const QJsonValue &w : r["warnings"].toArray()) { // a reload tool that failed: the look may need a new login
+        if (w.toString().startsWith("command failed")) {
+            text += " " + i18n("Some live updates failed; log out and back in if the look is unchanged.");
+            break;
+        }
+    }
     message(text, false, r["snapshot"].toObject()["id"].toString());
     reload(false);
 }
